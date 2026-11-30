@@ -452,7 +452,8 @@ module ServiceAssurance
         end
       end
       circuit_rows.select! { |r| r[4].to_s.downcase.include?(carrier.downcase) } if carrier.present?
-      data = FibrazoServiceAssurance::CarrierXlsx.build(rows, circuit_rows)
+      data = FibrazoServiceAssurance::CarrierXlsx.build(rows, circuit_rows,
+        economics: Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1')
       send_data data, filename: "service_assurance_#{Date.today.strftime('%Y%m%d')}.xlsx",
                       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     end

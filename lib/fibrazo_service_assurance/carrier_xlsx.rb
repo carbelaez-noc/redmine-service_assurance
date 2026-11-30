@@ -24,12 +24,25 @@ module FibrazoServiceAssurance
       'Inicio', 'Fin', 'Minutos', 'Fuente tiempos'
     ].freeze
 
-    def self.build(rows, circuit_rows = [])
-      new(rows, circuit_rows).to_bytes
+    ECO_HEADERS = [
+      'Crédito solicitado', 'Crédito reconocido', 'Valor recibido', 'Comp. pendiente de recibir', 'Dif. reclamado-reconocido',
+      'Ref. nota crédito', 'Estado compensación'
+    ].freeze
+
+    def self.build(rows, circuit_rows = [], economics: true)
+      new(rows, circuit_rows, economics: economics).to_bytes
     end
 
-    def initialize(rows, circuit_rows = [])
-      @rows = rows
+    def initialize(rows, circuit_rows = [], economics: true)
+      @economics = economics
+      if economics
+        @rows = rows
+        @headers = HEADERS
+      else
+        drop = HEADERS.each_index.select { |i| ECO_HEADERS.include?(HEADERS[i]) }
+        @headers = HEADERS.reject.with_index { |_, i| drop.include?(i) }
+        @rows = (rows || []).map { |r| r.reject.with_index { |_, i| drop.include?(i) } }
+      end
       @circuit_rows = circuit_rows || []
     end
 
@@ -74,7 +87,7 @@ module FibrazoServiceAssurance
     def sheet
       xml = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
              '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>']
-      xml << row_xml(1, HEADERS, 1)
+      xml << row_xml(1, @headers, 1)
       @rows.each_with_index do |row, i|
         xml << row_xml(i + 2, row, 0)
       end

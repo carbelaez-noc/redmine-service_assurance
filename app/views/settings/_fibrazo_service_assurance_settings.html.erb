@@ -34,6 +34,11 @@
   <%= check_box_tag 'settings[api_read_enabled]', '1', @settings['api_read_enabled'] == '1' %>
   <em>Deshabilitada por defecto.</em>
 </p>
+<p>
+  <label>Componente económico (P8.6)</label>
+  <%= check_box_tag 'settings[economics_enabled]', '1', @settings['economics_enabled'] == '1' %>
+  <em>Deshabilitado por defecto por decisión del NOC Manager. Oculta valores reclamado/reconocido/recibido, notas crédito y columnas económicas sin eliminar datos.</em>
+</p>
 <fieldset><legend>Campos de precarga (vacío = autodetección por nombre; sin IDs en código)</legend>
 <% cfs = IssueCustomField.order(:name).map { |f| ["#{f.name} (##{f.id})", f.id.to_s] } %>
 <% [['cf_ciudad','Ciudad','ciudad'],['cf_inicio','Inicio de falla','inicio'],['cf_fin','Fin de falla','fin'],['cf_clientes','Clientes afectados','clientes'],['cf_carrier','Carrier','carrier'],['cf_caso_isp','# Caso ISP','caso_isp'],['cf_categoria','Categoría cierre','categoria'],['cf_subcategoria','Subcategoría cierre','subcategoria'],['cf_motivo','Motivo cierre','motivo'],['cf_motivo_apertura','Motivo apertura','motivo_apertura'],['cf_id_externo','ID externo','id_externo']].each do |key,label,mapkey| %>
