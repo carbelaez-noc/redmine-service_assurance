@@ -103,8 +103,8 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 </div>
 
 <% snap = @sa_case.original_snapshot || {} %>
-<% snap_ini_p92 = (Time.zone.parse(snap.dig('inicio', 'raw').to_s) rescue nil); ref_ini_p92 = snap_ini_p92 || @issue.created_on; t_min_c = ref_ini_p92 ? (ref_ini_p92 - 10.hours).strftime('%Y-%m-%dT%H:%M') : ''; t_max_c = (@issue.closed_on || Time.zone.now).strftime('%Y-%m-%dT%H:%M') %>
-<%= form_for :evaluation, url: "/service_assurance/cases/#{@sa_case.id}", html: { method: :patch, id: 'sa-form', 'data-ticket-start' => snap.dig('inicio', 'raw').to_s, 'data-ticket-end' => snap.dig('fin', 'raw').to_s, 'data-tmin' => t_min_c, 'data-tmax' => t_max_c } do |f| %>
+<%# P9.2.1: las fechas del ticket son solo referencia para copiar; no limitan intervalos. %>
+<%= form_for :evaluation, url: "/service_assurance/cases/#{@sa_case.id}", html: { method: :patch, id: 'sa-form', 'data-ticket-start' => snap.dig('inicio', 'raw').to_s, 'data-ticket-end' => snap.dig('fin', 'raw').to_s } do |f| %>
 <%= f.hidden_field :lock_version, value: @evaluation.lock_version, id: 'ev-lock' %>
 <% flow = (ServiceAssurance::CasesController::TRANSITION_FLOW[@sa_case.status] || []) %>
 <div class="sa-topbar">
@@ -560,9 +560,8 @@ function saApplyTabs(ts){
 }
 function saNowLocal(){var d=new Date();var p=function(n){return (n<10?'0':'')+n;};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes());}
 function saLimits(){
-  // Sin min/max nativos: un intervalo histórico fuera de ventana bloqueaba el
-  // submit del navegador sin mensaje. La validación vive en el servidor
-  // (grandfathering) + saRefreshRows/saRowMin en cliente.
+  // P9.2.1: sin min/max nativos ni de ticket; el servidor valida lo esencial
+  // (fechas válidas, fin > inicio, sin futuro). Copiar fechas sigue disponible.
 }
 function saWarn(items,title,sub){
   var dlg=document.getElementById('dlg-warn'),ul=document.getElementById('dlg-warn-list');
@@ -607,8 +606,6 @@ function saNbLinked(){
   return ids;
 }
 function saNbTimeRow(ix,kind,st,en,note){
-  var f=document.getElementById('sa-form');
-  var t0=f?(f.getAttribute('data-tmin')||''):'',t1=f?(f.getAttribute('data-tmax')||''):'';
   return '<div class="sa-nb-trow"><select name="circuit_intervals['+ix+'][][kind]" title="Tipo de afectación del segmento">'
     +[['tecnica','Indisponibilidad'],['degradacion','Degradación'],['intermitencia','Intermitencia'],['exclusion','Exclusión'],['reconocida','Reconocida']].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===kind?' selected':'')+'>'+o[1]+'</option>';}).join('')
     +'</select><input type="datetime-local" name="circuit_intervals['+ix+'][][start_at]" value="'+saNbEscape(st||'')+'">'

@@ -249,17 +249,13 @@ module ServiceAssurance
       if @evaluation.contract_start_at && @evaluation.contract_end_at && @evaluation.contract_end_at <= @evaluation.contract_start_at
         return update_fail('Fin a objetar debe ser posterior al inicio a objetar')
       end
-      ticket_start = begin
-        Time.zone.parse(@sa_case.original_snapshot.dig('inicio', 'raw').to_s)
-      rescue StandardError
-        nil
-      end
-      now = Time.zone.now
+      # P9.2.1: independencia de fechas — el ticket es solo referencia para
+      # copiar fechas; no limita las fechas de la evaluación.
+      bog_now = Time.now.in_time_zone('America/Bogota')
       { 'Inicio a objetar' => @evaluation.contract_start_at,
         'Fin a objetar' => @evaluation.contract_end_at }.each do |label, val|
         next if val.blank?
-        return update_fail("#{label}: no puede ser fecha futura") if val > now
-        return update_fail("#{label}: anterior al inicio de la falla") if ticket_start && val < ticket_start
+        return update_fail("#{label}: no puede ser fecha futura") if val.in_time_zone('America/Bogota') > bog_now
       end
       # Autoritativos en servidor (el JS solo previsualiza).
       @evaluation.recompute_derived!.each { |f, (o, n)| changed << [f, o, n] }
@@ -374,21 +370,14 @@ module ServiceAssurance
 
     # Intervalos propios por circuito (tiempos que difieren del general).
     # Solo toca intervalos ligados a circuitos; los generales se preservan.
+    # P9.2.1: independencia de fechas — las fechas del ticket no limitan los
+    # intervalos. Solo: fechas válidas, fin > inicio, sin futuro (Bogotá).
     def save_circuit_intervals!(raw_intervals, rec_by_ix, changed)
       hash = raw_intervals.respond_to?(:to_unsafe_h) ? raw_intervals.to_unsafe_h : raw_intervals
       hash = {} unless hash.is_a?(Hash)
       errors = []
       touched = []
-      # P9.2 §6: ventana permitida = [inicio_real − 10h, cierre || ahora].
-      snap_start = begin
-        Time.zone.parse(@sa_case.original_snapshot.dig('inicio', 'raw').to_s)
-      rescue StandardError
-        nil
-      end
-      ref_start = snap_start || @sa_case.issue&.created_on
-      t_min = ref_start ? ref_start - 10.hours : nil
-      t_max = @sa_case.issue&.closed_on || Time.zone.now
-      now = Time.zone.now
+      bog_now = Time.now.in_time_zone('America/Bogota')
       valid_kinds = ServiceAssuranceInterval::KINDS - %w[contractual]
       hash.each do |ix, rows_raw|
         rec_id = rec_by_ix[ix.to_s]
@@ -397,7 +386,10 @@ module ServiceAssurance
         clabel = link.carrier_ref.to_s.strip.presence || 'Circuito'
         rows = parse_rows(rows_raw, %w[kind start_at end_at note], errors, clabel)
         return update_fail(errors.first) if errors.any?
-        stored = link.intervals.order(:start_at, :end_at, :id).map { |t| [t.kind.to_s, t.start_at, t.end_at] }
+        # P9.2.1: auditoría con valores anteriores y nuevos (quién/cuándo lo
+        # aportan user_id/created_at del registro de auditoría).
+        fmt = ->(arr) { arr.map { |k, s, e| "#{k} #{s.strftime('%Y-%m-%d %H:%M')}→#{e.strftime('%Y-%m-%d %H:%M')}" }.join('; ') }
+        old_txt = fmt.call(link.intervals.order(:start_at, :end_at, :id).map { |t| [t.kind.to_s, t.start_at, t.end_at] })
         seen_ranges = []
         rows.each_with_index do |r, n|
           tag = "#{clabel} · intervalo #{n + 1}"
@@ -412,18 +404,7 @@ module ServiceAssurance
             return update_fail("#{tag}: fechas inválidas")
           end
           return update_fail("#{tag}: el fin debe ser posterior al inicio") if e <= s
-          return update_fail("#{tag}: no se permiten fechas futuras") if e > now || s > now
-          # Histórico idéntico a lo guardado: se conserva (fuera de rango
-          # permitido solo se exige corrección en filas nuevas o editadas).
-          grandfathered = stored.include?([r['kind'].to_s, s, e])
-          unless grandfathered
-            if t_min && s < t_min
-              return update_fail("#{tag}: anterior al mínimo permitido (inicio de falla − 10 h)")
-            end
-            if e > t_max
-              return update_fail("#{tag}: la fecha de fin supera el cierre del ticket")
-            end
-          end
+          return update_fail("#{tag}: no se permiten fechas futuras") if e.in_time_zone('America/Bogota') > bog_now || s.in_time_zone('America/Bogota') > bog_now
           if seen_ranges.any? { |(os, oe, ok)| os == s && oe == e && ok == r['kind'].to_s }
             return update_fail("#{tag}: intervalo duplicado")
           end
@@ -437,7 +418,8 @@ module ServiceAssurance
           link.intervals.create!(case_id: @sa_case.id, kind: r['kind'], start_at: r['start_at'], end_at: r['end_at'], note: r['note'])
         end
         touched << link.id
-        changed << ['circuit_times', link.carrier_ref, "#{rows.size} intervalo(s)"] if rows.any?
+        new_txt = fmt.call(rows.map { |r| [r['kind'].to_s, Time.zone.parse(r['start_at'].to_s), Time.zone.parse(r['end_at'].to_s)] })
+        changed << ['circuit_times', "#{link.carrier_ref}: #{old_txt.presence || 'sin intervalos'}", "#{rows.size} intervalo(s): #{new_txt}"] if rows.any? || old_txt.present?
       end
       # Circuitos sin filas enviadas conservan sus intervalos (no se asume nada).
     end
