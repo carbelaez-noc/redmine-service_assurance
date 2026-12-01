@@ -165,7 +165,7 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 <section class="sa-panel" id="panel-b">
 <h3>B. Evaluación y datos contractuales</h3>
 <div class="sa-ansgate" id="ev-ans-wrap">
-  <div><label>¿Aplica ANS? *</label><%= f.select :ans_applies, [['Sin evaluar — seleccione', ''], ['Sí', true], ['No', false]], selected: @evaluation.ans_applies.nil? ? '' : @evaluation.ans_applies, id: 'ev-ans' %></div>
+  <div><label>¿Aplica ANS? *</label><%= f.select :ans_applies, [['Sin evaluar — seleccione', ''], ['Sí', true], ['No', false]], { selected: @evaluation.ans_applies.nil? ? '' : @evaluation.ans_applies }, { id: 'ev-ans' } %></div>
   <span class="sa-hint">Sin esta decisión no se habilita el resto del flujo. No hay valor predeterminado.</span>
 </div>
 <div class="sa-calc">A objetar (unión de intervalos técnica): <strong id="calc-contract">—</strong> (<strong id="calc-contract-h">—</strong>) · Clientes: <strong><%= @evaluation.affected_customers || '—' %></strong></div>

@@ -251,6 +251,8 @@ module ServiceAssurance
       end
       flash[:notice] = 'Avance guardado'
       redirect_to service_assurance_case_path(@sa_case)
+    rescue UpdateHalt
+      # Respuesta ya renderizada por update_fail; solo detener.
     rescue CircuitError => e
       update_fail(e.message)
     rescue ActiveRecord::StaleObjectError
@@ -362,6 +364,10 @@ module ServiceAssurance
 
 
     class CircuitError < StandardError; end
+  # P9: update_fail ya renderizó; esta excepción solo detiene la acción
+  # (sin ella, la ejecución continuaba al render de éxito => DoubleRenderError
+  # y commit parcial de la transacción).
+  class UpdateHalt < StandardError; end
 
     # Si una evaluación ya validada por el comité cambia, marca revisión
     # sin borrar el histórico (provider + periodo mensual como identificador).
@@ -379,10 +385,11 @@ module ServiceAssurance
     def update_fail(message)
       if request.xhr?
         render json: { ok: false, error: message }, status: :unprocessable_entity
-        return
+      else
+        flash.now[:error] = message
+        render_show
       end
-      flash.now[:error] = message
-      render_show
+      raise UpdateHalt, message
     end
 
     # Campos obligatorios de B para poder enviar a conciliación.
