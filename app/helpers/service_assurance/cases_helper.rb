@@ -2,6 +2,19 @@
 
 module ServiceAssurance
   module CasesHelper
+    # Capacidad normalizada con unidad (Mbps/Gbps). Sin dato: texto neutro.
+    def sa_capacity_label(snap)
+      raw = (snap['capacity'] || snap['capacity_label']).to_s.strip
+      return 'Capacidad no registrada' if raw.empty? || raw == '—'
+      if (m = raw.match(/([\d.,]+)\s*(Gbps|Mbps|Kbps|G\b|M\b|K\b)?/i))
+        v = m[1]
+        u = (m[2] || '').downcase
+        unit = u.start_with?('g') ? 'Gbps' : (u.start_with?('m') ? 'Mbps' : (u.start_with?('k') ? 'Kbps' : ''))
+        return unit.empty? ? v : "#{v} #{unit}"
+      end
+      raw
+    end
+
     # Folio corporativo (IMS0003775) cuando el plugin issue_id está presente.
     def issue_folio(issue)
       folio = issue.respond_to?(:issue_id) ? issue.issue_id.to_s : nil

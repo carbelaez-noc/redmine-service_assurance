@@ -28,7 +28,9 @@ Redmine::Plugin.register :fibrazo_service_assurance do
     'netbox_token_path' => '',
     'netbox_last_sync_at' => '',
     'netbox_last_result' => 'sin sincronizar',
-    'netbox_last_count' => '0'
+    'netbox_last_count' => '0',
+    'noaplica_reasons' => "NO_IMPUTABLE|No imputable al carrier\nCLIENTE|Falla en red del cliente\nPROGRAMADO|Mantenimiento programado\nDUPLICADO|Caso duplicado\nOTRO|Otro motivo",
+    'rejection_reasons' => "NO_RESPONSABILIDAD|Carrier no reconoce responsabilidad\nEVIDENCIA|Evidencia insuficiente\nEXCLUSION|Exclusión contractual\nRECHAZADA_CARRIER|Reclamación rechazada por el carrier\nOTRO|Otro motivo"
   }, partial: 'settings/fibrazo_service_assurance_settings'
 
   project_module :service_assurance do

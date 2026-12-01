@@ -3,9 +3,12 @@
 class ServiceAssuranceInterval < ActiveRecord::Base
   self.table_name = 'service_assurance_intervals'
 
-  # Degradaciones nunca son indisponibilidad computable.
+  # Degradaciones e intermitencias nunca son indisponibilidad computable.
   COMPUTABLE_KINDS = %w[tecnica].freeze
-  KINDS = %w[tecnica degradacion exclusion contractual reconocida].freeze
+  KINDS = %w[tecnica degradacion intermitencia exclusion contractual reconocida].freeze
+  KIND_LABELS = { 'tecnica' => 'Indisponibilidad', 'degradacion' => 'Degradación',
+                  'intermitencia' => 'Intermitencia', 'exclusion' => 'Exclusión',
+                  'contractual' => 'Contractual', 'reconocida' => 'Reconocida' }.freeze
 
   belongs_to :assurance_case, class_name: 'ServiceAssuranceCase', foreign_key: 'case_id'
   belongs_to :circuit, class_name: 'ServiceAssuranceCircuit', foreign_key: 'circuit_id', optional: true

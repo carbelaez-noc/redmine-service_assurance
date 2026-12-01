@@ -5,11 +5,76 @@ class ServiceAssuranceEvaluation < ActiveRecord::Base
 
   validates :case_id, presence: true, uniqueness: true
 
-  # Cálculos autoritativos (el JS solo previsualiza). P9:
+  # Motivos de catálogo (atributos virtuales del formulario; se combinan en
+  # conciliation_notes como "[CODIGO] observaciones"). Sin migraciones.
+  attr_accessor :noaplica_reason, :rejection_reason
+
+  # Extrae [código, texto] de notas con formato "[CODIGO] resto".
+  # Histórico de texto libre: código nil, texto íntegro.
+  def catalog_entry
+    m = conciliation_notes.to_s.strip.match(/\A\[([A-Z0-9_]+)\]\s*(.*)\z/m)
+    m ? [m[1], m[2].to_s.strip] : [nil, conciliation_notes.to_s.strip]
+  end
+
+  def catalog_code
+    catalog_entry[0]
+  end
+
+  def catalog_text
+    catalog_entry[1]
+  end
+
+  # Clasificación operativa derivada de los intervalos (P9.2 §4.3/§5).
+  # Solo cuenta afectación real: tecnica/degradacion/intermitencia.
+  # Exclusiones y reconocidas son tratamiento, no afectación.
+  def derived_impact
+    kinds = []
+    return 'Pendiente de clasificación' unless assurance_case
+    assurance_case.circuits.includes(:intervals).each do |lc|
+      lc.intervals.each do |t|
+        next if t.start_at.nil? || t.end_at.nil? || t.end_at <= t.start_at
+        kinds << t.kind.to_s
+      end
+    end
+    aff = kinds & %w[tecnica degradacion intermitencia]
+    return 'Pendiente de clasificación' if aff.empty?
+    return 'Indisponibilidad' if aff == ['tecnica']
+    return 'Degradación' if aff == ['degradacion']
+    return 'Intermitencia' if aff == ['intermitencia']
+
+    'Afectación mixta'
+  end
+
+  # Proveedores únicos de los circuitos (asociación individual preservada).
+  def derived_providers
+    out = []
+    return out unless assurance_case
+    assurance_case.circuits.each do |lc|
+      snap = (JSON.parse(lc.snapshot_json || '{}') rescue {})
+      p = snap['provider'] || snap['provider_name']
+      out << p.to_s.strip unless p.to_s.strip.empty?
+    end
+    out.uniq.sort
+  end
+
+  # CIDs únicos de los circuitos (fuente de verdad del servicio).
+  def derived_service_ids
+    out = []
+    return out unless assurance_case
+    assurance_case.circuits.each do |lc|
+      cid = (lc.carrier_ref.presence || lc.circuit).to_s.strip
+      out << cid unless cid.empty?
+    end
+    out.uniq
+  end
+
+  # Cálculos autoritativos (el JS solo previsualiza). P9 + P9.2:
   # - downtime_minutes = unión temporal de intervalos TECNICA de los circuitos
-  #   (sin duplicar tiempos simultáneos). Degradación NO imputa como caída.
+  #   (sin duplicar tiempos simultáneos). Degradación/intermitencia NO imputan.
   # - Sin intervalos válidos: compatibilidad histórica con ventana contractual.
   # - difference = computable − reconocido; ANS Sí => conciliación automática.
+  # - impact_type/provider/service_id se sincronizan con los derivados cuando
+  #   hay circuitos (historia preservada si no hay asociaciones).
   # Retorna {campo => [antes, después]}.
   def recompute_derived!
     diffs = {}
@@ -47,6 +112,29 @@ class ServiceAssuranceEvaluation < ActiveRecord::Base
         self.conciliation_applies = want
       end
     end
+    if assurance_case && assurance_case.circuits.any?
+      di = derived_impact
+      if di != 'Pendiente de clasificación' && impact_type != di
+        diffs['impact_type'] = [impact_type, di]
+        self.impact_type = di
+      end
+      dp = derived_providers
+      if dp.any?
+        joined = dp.join(', ')
+        if provider != joined
+          diffs['provider'] = [provider, joined]
+          self.provider = joined
+        end
+      end
+      ds = derived_service_ids
+      if ds.any?
+        joined = ds.join('; ')
+        if service_id != joined
+          diffs['service_id'] = [service_id, joined]
+          self.service_id = joined
+        end
+      end
+    end
     diffs
   end
 
@@ -67,9 +155,12 @@ class ServiceAssuranceEvaluation < ActiveRecord::Base
   end
 
   # Minutos por circuito y clase (para resúmenes C y validación cruzada D).
-  # Claves: total: {tech:, deg:, excl:, rec:}, per_circuit: {circuit_id: {...}}.
+  # Claves por circuito: tech (suma bruta), tech_union (sin duplicar solapes),
+  # deg, inter, excl, rec. Total: tech = suma bruta (circuito-minutos),
+  # deg/inter/excl/rec sumados; la duración temporal usa unión global.
   def circuit_minutes
-    per = Hash.new { |h, k| h[k] = { 'tech' => 0, 'deg' => 0, 'excl' => 0, 'rec' => 0 } }
+    per = Hash.new { |h, k| h[k] = { 'tech' => 0, 'tech_union' => 0, 'deg' => 0, 'inter' => 0, 'excl' => 0, 'rec' => 0 } }
+    ranges = Hash.new { |h, k| h[k] = [] }
     return { 'total' => per['__t'], 'per_circuit' => {} } unless assurance_case
     assurance_case.circuits.includes(:intervals).each do |lc|
       lc.intervals.each do |t|
@@ -78,13 +169,18 @@ class ServiceAssuranceEvaluation < ActiveRecord::Base
         key = case t.kind.to_s
               when 'tecnica' then 'tech'
               when 'degradacion' then 'deg'
+              when 'intermitencia' then 'inter'
               when 'exclusion' then 'excl'
               when 'reconocida' then 'rec'
               else next
               end
         per[lc.id][key] += mins
         per['__t'][key] += mins
+        ranges[lc.id] << [t.start_at, t.end_at] if key == 'tech'
       end
+    end
+    ranges.each do |cid, rr|
+      per[cid]['tech_union'] = (merge_ranges(rr).sum { |s, e| e - s } / 60).to_i
     end
     { 'total' => per.delete('__t'), 'per_circuit' => per }
   end

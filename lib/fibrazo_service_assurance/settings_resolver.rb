@@ -78,19 +78,46 @@ module FibrazoServiceAssurance
       list.first(200)
     end
 
-    # Completitud por pestaña (B fusiona evaluación + contractual).
+    # Completitud por pestaña. B usa derivados (proveedor/clasificación desde
+    # circuitos); sin decisión ANS nada exigible; con No solo motivo.
     def tab_states(sa_case, evaluation)
       ev = evaluation || ServiceAssuranceEvaluation.new
-      b = !ev.ans_applies.nil? && ev.provider.present? && ev.external_case.present? &&
-          ev.service_id.to_s.strip.present? && !ev.affected_customers.nil? && ev.reported_on.present?
+      prov = ev.provider.presence || ev.derived_providers.first
+      b = !ev.ans_applies.nil? && prov.present? && ev.external_case.present? &&
+          !ev.affected_customers.nil?
+      b = ev.ans_applies == false ? ev.conciliation_notes.to_s.strip.present? : b
       d = d_complete?(ev)
       c = sa_case.respond_to?(:circuits) ? sa_case.circuits.any? : false
       { a: true, b: b, c: c, d: d, f: true }
     end
 
+    # Catálogos de motivos (settings, formato CODIGO|Etiqueta por línea).
+    # Sin tablas nuevas; el código se registra con las observaciones.
+    # Fallback a valores por defecto cuando la instalación existente
+    # aún no tiene las claves (los defaults de init.rb solo aplican a nuevos).
+    DEFAULT_NOAPLICA = "NO_IMPUTABLE|No imputable al carrier\nCLIENTE|Falla en red del cliente\nPROGRAMADO|Mantenimiento programado\nDUPLICADO|Caso duplicado\nOTRO|Otro motivo".freeze
+    DEFAULT_REJECTION = "NO_RESPONSABILIDAD|Carrier no reconoce responsabilidad\nEVIDENCIA|Evidencia insuficiente\nEXCLUSION|Exclusión contractual\nRECHAZADA_CARRIER|Reclamación rechazada por el carrier\nOTRO|Otro motivo".freeze
+
+    def reason_catalog(key)
+      raw = settings[key].to_s
+      if raw.strip.empty?
+        raw = key.to_s == 'rejection_reasons' ? DEFAULT_REJECTION : DEFAULT_NOAPLICA
+      end
+      raw.lines.map(&:strip).reject(&:empty?).map do |line|
+        code, label = line.split('|', 2).map(&:strip)
+        next if code.nil? || code.empty?
+        [code, (label.nil? || label.empty?) ? code : label]
+      end.compact
+    end
+
+    def reason_label(key, code)
+      found = reason_catalog(key).find { |c, _| c.to_s == code.to_s }
+      found ? found[1] : code.to_s
+    end
+
     def d_complete?(ev)
       return true if ev.conciliation_applies == false
-      ev.reported_on.present? && !ev.acknowledged_minutes.nil? &&
+      (ev.reported_at.present? || ev.reported_on.present?) && !ev.acknowledged_minutes.nil? &&
         !ev.difference_minutes.nil? && ev.result.present?
     end
   end

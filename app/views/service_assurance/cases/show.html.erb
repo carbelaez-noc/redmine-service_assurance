@@ -30,7 +30,7 @@
 .sa-topbar{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
 .sa-topbar .sa-flow{margin:0;padding:0;border:none}
 .sa-flow{margin-top:10px;padding-top:8px;border-top:1px solid #ddd;display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
-.sa-flow .sa-btn{font-size:12.5px;padding:4px 12px;border-radius:6px;border:1px solid #cfd4d9;background:#fff;cursor:pointer}
+.sa-flow .sa-btn{font-size:12.5px;padding:4px 12px;border-radius:6px;border:1px solid #cfd4d9;background:#fff;color:#24292f;cursor:pointer}
 .sa-flow .sa-btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff;font-weight:600}
 .sa-flow .sa-btn.primary:hover{background:#1a5fd0}
 .sa-flow .sa-btn:hover{background:#eef4ff}
@@ -40,6 +40,8 @@
 .sa-mini{border:1px solid #cfd4d9;background:#fff;border-radius:4px;padding:1px 5px;cursor:pointer;font-size:12px;line-height:1.2}
 .sa-mini:hover{background:#eef4ff}
 #sa-saved{color:#155724;font-weight:bold}
+#sa-saved.sa-err{color:#b3261e}
+#sa-err-goto{display:none;margin-left:8px;font-size:12px}
 dialog.sa-dlg{border:1px solid #cfd4d9;border-radius:10px;padding:18px 20px;max-width:420px;box-shadow:0 8px 30px rgba(0,0,0,.18)}
 dialog.sa-dlg::backdrop{background:rgba(20,30,45,.45)}
 dialog.sa-dlg h3{margin:0 0 8px;font-size:15px}
@@ -72,7 +74,9 @@ dialog.sa-dlg .sa-err{display:none;color:#a94442;background:#fdeeee;border:1px s
 .sa-ansgate select{font-size:14px;padding:6px 10px;border-radius:6px;border:1px solid #d88}
 .sa-ansno{background:#fff8e1;border:1px solid #ffe082;border-radius:8px;padding:10px 14px;margin-top:10px}
 .sa-ansno textarea{width:100%}
-.sa-dur{font-size:12px;font-weight:700;color:#1a5c2a;white-space:nowrap}
+.sa-dur{display:inline-block;min-width:74px;text-align:center;font-size:12px;font-weight:700;color:#1a5c2a;background:#e6f4ea;border:1px solid #b6d7a8;border-radius:6px;padding:2px 8px;white-space:nowrap}
+.sa-chiphead{display:block;font-size:12.5px;margin-bottom:4px}
+.sa-chiphead strong{font-size:13px}
 .sa-rowerr{display:block;flex-basis:100%;font-size:12px;color:#b3261e}
 .sa-nbsum{font-size:12px;color:#37474f;background:#eef4ff;border-radius:6px;padding:4px 8px;margin-top:4px}
 dialog.sa-dlg{border:1px solid #cfd4d9;border-radius:10px;padding:16px 18px;width:min(700px,calc(100vw - 48px));max-width:760px;min-width:min(420px,calc(100vw - 48px));max-height:calc(100vh - 80px);overflow:auto}
@@ -83,24 +87,26 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 @media (max-width:640px){dialog.sa-dlg{margin:auto 12px;width:auto}}
 </style>
 <h2>Service Assurance — Caso #<%= @sa_case.id %> (ticket <%= link_to issue_folio(@issue), issue_path(@issue) %>)</h2>
-<div class="sa-subnav"><%= link_to '← Volver a la bandeja', service_assurance_path %> <%= link_to 'Ver todos los casos', '/service_assurance?sa_status=' %> <%= link_to 'Abrir ticket en otra pestaña', issue_path(@issue), target: '_blank' %> <a href="#" id="sa-audit-toggle">Ver auditoría</a></div>
+<div class="sa-subnav"><%= link_to '← Volver a la bandeja', service_assurance_path %> <%= link_to 'Ver todos los casos', '/service_assurance?sa_status=' %> <%= link_to 'Abrir ticket en otra pestaña', issue_path(@issue), target: '_blank' %> <%= link_to 'Exportar caso (XLSX)', "/service_assurance/cases/export?id=#{@sa_case.id}" %> <a href="#" id="sa-audit-toggle">Ver auditoría</a></div>
 <div class="sa-snap">
   <div class="full"><span>Ticket</span><%= link_to issue_folio(@issue), issue_path(@issue) %> — <%= @issue.subject %></div>
   <div><span>Estado</span><%= sa_status_label(@sa_case.status) %></div>
-  <div><span>Evaluador</span><%= assignee_name(@sa_case) %></div>
+  <div><span>Evaluador</span><span id="sa-op-eval"><%= assignee_name(@sa_case) %></span></div>
   <div><span>Antigüedad</span><%= @sa_case.age_days ? "#{@sa_case.age_days} días" : '—' %></div>
 </div>
 
 <% snap = @sa_case.original_snapshot || {} %>
-<%= form_for :evaluation, url: "/service_assurance/cases/#{@sa_case.id}", html: { method: :patch, id: 'sa-form', 'data-ticket-start' => snap.dig('inicio', 'raw').to_s, 'data-ticket-end' => snap.dig('fin', 'raw').to_s } do |f| %>
+<% snap_ini_p92 = (Time.zone.parse(snap.dig('inicio', 'raw').to_s) rescue nil); ref_ini_p92 = snap_ini_p92 || @issue.created_on; t_min_c = ref_ini_p92 ? (ref_ini_p92 - 10.hours).strftime('%Y-%m-%dT%H:%M') : ''; t_max_c = (@issue.closed_on || Time.zone.now).strftime('%Y-%m-%dT%H:%M') %>
+<%= form_for :evaluation, url: "/service_assurance/cases/#{@sa_case.id}", html: { method: :patch, id: 'sa-form', 'data-ticket-start' => snap.dig('inicio', 'raw').to_s, 'data-ticket-end' => snap.dig('fin', 'raw').to_s, 'data-tmin' => t_min_c, 'data-tmax' => t_max_c } do |f| %>
 <%= f.hidden_field :lock_version, value: @evaluation.lock_version, id: 'ev-lock' %>
 <% flow = (ServiceAssurance::CasesController::TRANSITION_FLOW[@sa_case.status] || []) %>
 <div class="sa-topbar">
 <div class="sa-tabbar">
+<% ans_si_p9 = @evaluation.ans_applies == true %>
 <button type="button" data-tab="panel-a" class="<%= @tab_states[:a] ? 'ok' : 'todo' %> active">A. Ticket</button>
-<button type="button" data-tab="panel-b" class="<%= @tab_states[:b] ? 'ok' : 'todo' %>">B. Evaluación y contractual</button>
-<button type="button" data-tab="panel-c" class="<%= @tab_states[:c] ? 'ok' : 'todo' %>">C. Circuitos y servicios</button>
-<% if %w[por_conciliar conciliado].include?(@sa_case.status) %><button type="button" data-tab="panel-d" class="<%= @tab_states[:d] ? 'ok' : 'todo' %>">D. Conciliación</button><% end %>
+<button type="button" data-tab="panel-b" id="tab-b" style="<%= 'display:none;' unless ans_si_p9 %>" class="<%= @tab_states[:b] ? 'ok' : 'todo' %>">B. Evaluación</button>
+<button type="button" data-tab="panel-c" id="tab-c" style="<%= 'display:none;' unless ans_si_p9 %>" class="<%= @tab_states[:c] ? 'ok' : 'todo' %>">C. Circuitos y servicios</button>
+<% if %w[por_conciliar conciliado].include?(@sa_case.status) %><button type="button" data-tab="panel-d" id="tab-d" style="<%= 'display:none;' unless ans_si_p9 %>" class="<%= @tab_states[:d] ? 'ok' : 'todo' %>">D. Conciliación</button><% end %>
 </div>
 <div class="sa-flow">
 <input type="hidden" name="transition" id="sa-transition" value="save">
@@ -109,12 +115,24 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 <% if flow.include?('discard') %><button type="button" class="sa-btn danger" id="btn-discard">No aplica</button><% end %>
 <% if flow.include?('close_accepted') && @can_conciliate %><button type="button" class="sa-btn" id="btn-accept">Cerrar: reconocida</button><% end %>
 <% if flow.include?('close_rejected') && @can_conciliate %><button type="button" class="sa-btn danger" id="btn-reject">Cerrar: rechazada</button><% end %>
-<span id="sa-saved"></span>
+<span id="sa-saved"></span><a href="#" id="sa-err-goto">revisar en C</a>
 </div>
 </div>
 
 <section class="sa-panel active" id="panel-a">
 <h3>A. Información original del ticket</h3>
+<div class="sa-ansgate" id="ev-ans-wrap">
+  <div><label>¿Aplica ANS? *</label><%= f.select :ans_applies, [['Sin evaluar — seleccione', ''], ['Sí', true], ['No', false]], { selected: @evaluation.ans_applies.nil? ? '' : @evaluation.ans_applies }, { id: 'ev-ans' } %></div>
+</div>
+<div id="ev-noaplica" style="display:none">
+  <div class="sa-ansno">
+    <% noa_code, noa_text = @evaluation.catalog_entry %>
+    <% noa_opts = FibrazoServiceAssurance::SettingsResolver.reason_catalog('noaplica_reasons') %>
+    <div><label>Motivo de no aplicación de ANS *</label><%= select_tag 'evaluation[noaplica_reason]', options_for_select([['Seleccione motivo', '']] + noa_opts.map { |c, l| [l, c] }, noa_code), id: 'ev-noaplica-catalogo' %></div>
+    <div><label>Observaciones *</label><%= text_area_tag 'evaluation[conciliation_notes]', noa_text, rows: 3, id: 'ev-noaplica-motivo' %></div>
+    <div><button type="button" class="sa-btn danger" id="btn-noaplica">Cerrar — No aplica ANS</button></div>
+  </div>
+</div>
   <p><strong>Asunto:</strong> <%= @issue.subject %></p>
   <% hist_ids = %w[categoria subcategoria motivo motivo_apertura carrier caso_isp].flat_map { |k| [(FibrazoServiceAssurance::PreloadMap.field_for(k)&.id), Setting.plugin_fibrazo_service_assurance["cf_#{k}"].to_i.presence] }.compact.uniq %>
   <% hist_cfs = {} %>
@@ -162,39 +180,26 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
   <% end %>
 </section>
 
-<section class="sa-panel" id="panel-b">
-<h3>B. Evaluación y datos contractuales</h3>
-<div class="sa-ansgate" id="ev-ans-wrap">
-  <div><label>¿Aplica ANS? *</label><%= f.select :ans_applies, [['Sin evaluar — seleccione', ''], ['Sí', true], ['No', false]], { selected: @evaluation.ans_applies.nil? ? '' : @evaluation.ans_applies }, { id: 'ev-ans' } %></div>
-  <span class="sa-hint">Sin esta decisión no se habilita el resto del flujo. No hay valor predeterminado.</span>
-</div>
-<div class="sa-calc">A objetar (unión de intervalos técnica): <strong id="calc-contract">—</strong> (<strong id="calc-contract-h">—</strong>) · Clientes: <strong><%= @evaluation.affected_customers || '—' %></strong></div>
+<section class="sa-panel" id="panel-b" style="<%= 'display:none;' unless ans_si_p9 %>">
+<h3>B. Evaluación</h3>
+<div class="sa-calc">Indisponibilidad acumulada: <strong id="calc-contract">—</strong> (<strong id="calc-contract-h">—</strong>)<span id="calc-circmin"></span> · Tipo: <strong id="calc-impact">—</strong> · Clientes: <strong id="calc-clientes"><%= @evaluation.affected_customers || '—' %></strong></div>
 <div class="sa-grid" id="ev-b-grid">
-  <div><label>Proveedor (inventario carrier)</label><%= f.select :provider, [['— seleccionar —', '']] + @carriers.map { |c| [c, c] }, selected: @evaluation.provider %></div>
-  <div><label>Número de escalamiento carrier *</label><%= f.text_field :external_case, value: @evaluation.external_case, required: true %></div>
-  <div><label>ID del servicio *</label><%= f.text_field :service_id, value: @evaluation.service_id, required: true %></div>
-  <div><label>Tipo de afectación</label><%= f.select :impact_type, [['— seleccionar —', '']] + (['Falla total', 'Degradación', 'Intermitencia', 'Sin afectación'] | [@evaluation.impact_type.to_s]).reject(&:empty?).map { |v| [v, v] }, selected: @evaluation.impact_type %></div>
+  <div><label>Proveedor</label><strong id="ev-provider"><%= h(@evaluation.provider.presence || '—') %></strong></div>
+  <div><label>Número de escalamiento carrier</label><%= f.text_field :external_case, value: @evaluation.external_case %></div>
+  <div><label>Tipo de afectación</label><strong id="ev-impact"><%= h(@evaluation.impact_type.presence || 'Pendiente de clasificación') %></strong></div>
   <div><label>Clientes afectados</label><%= f.number_field :affected_customers, value: @evaluation.affected_customers %></div>
   <div><label>Fecha reporte carrier</label><%= f.date_field :reported_on, value: @evaluation.reported_on %></div>
-  <div><label>Indisponibilidad (min, unión técnica)</label><%= f.number_field :downtime_minutes, value: @evaluation.downtime_minutes, id: 'ev-downtime', readonly: true %></div>
-  <div class="full"><label>Observaciones</label><%= f.text_area :observations, value: @evaluation.observations, rows: 4 %></div>
+  <div><label>Indisponibilidad acumulada</label><%= f.number_field :downtime_minutes, value: @evaluation.downtime_minutes, id: 'ev-downtime', readonly: true, title: "#{@evaluation.downtime_minutes} min exactos" %></div>
+  <div class="full"><label>Observaciones generales</label><%= f.text_area :observations, value: @evaluation.observations, rows: 3 %></div>
   <div class="full"><label>Circuitos asociados</label>
     <div class="sa-calc"><strong id="sa-circ-count"><%= @sa_case.circuits.size %></strong> circuito(s) asociado(s) — <button type="button" class="sa-btn" data-goto="panel-c">Gestionar en C. Circuitos y servicios</button></div>
   </div>
 </div>
-<div id="ev-noaplica" style="display:none">
-  <div class="sa-ansno">
-    <div><label>Motivo de no aplicación de ANS *</label><%= f.text_area :conciliation_notes, value: @evaluation.conciliation_notes, rows: 3, id: 'ev-noaplica-motivo' %></div>
-    <div><button type="button" class="sa-btn danger" id="btn-noaplica">Cerrar — No aplica ANS</button>
-    <span class="sa-hint">Registra responsable, fecha, motivo y transición en la auditoría. No modifica ni cierra el ticket original. No borra circuitos, intervalos ni históricos.</span></div>
-  </div>
-</div>
-<p class="sa-hint">* El escalamiento es obligatorio para avanzar. Las fechas no aceptan futuro ni anteriores al inicio de la falla.</p>
 </section>
 
-<section class="sa-panel" id="panel-c">
-<h3>C. Circuitos y servicios (Capacidad registrada en NetBox, no comercial confirmada)</h3>
-<div class="sa-calc">Asocie uno o varios circuitos. Cada uno puede tener tiempos propios; si los comparte, herédelos de B.</div>
+<section class="sa-panel" id="panel-c" style="<%= 'display:none;' unless ans_si_p9 %>">
+<h3>C. Circuitos y servicios</h3>
+<div class="sa-calc">Asocie los circuitos afectados. Los tiempos se registran por intervalo en cada circuito.</div>
     <div class="sa-nb">
       <input type="search" id="sa-nb-q" placeholder="Buscar por CID, componente, descripción o ruta…" autocomplete="off">
       <div id="sa-nb-results" class="sa-nb-results"></div>
@@ -202,13 +207,10 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
         <% @sa_case.circuits.each_with_index do |lc, ix| %>
           <% snap = (JSON.parse(lc.snapshot_json || '{}') rescue {}) %>
           <% times = lc.intervals.order(:start_at).to_a %>
-          <% obj_min = times.select { |t| t.kind == 'tecnica' }.sum(&:minutes) %>
-          <% rec_min = times.select { |t| t.kind == 'reconocida' }.sum(&:minutes) %>
           <div class="sa-nb-chip" data-ix="<%= ix %>">
-            <span><strong><%= h(lc.carrier_ref.presence || lc.circuit) %></strong> · <%= h(lc.source == 'netbox' ? (snap['capacity'] || 'NetBox') : 'manual — pendiente de validación') %><% if lc.source == 'netbox' && snap['url'] %> · <a target="_blank" href="<%= h(snap['url']) %>">NetBox</a><% end %></span>
-            <input type="text" name="circuit_links[<%= ix %>][carrier_ref]" value="<%= h(lc.carrier_ref.to_s) %>" title="Identificador usado ante el carrier" placeholder="Ref. carrier">
-            <input type="text" name="circuit_links[<%= ix %>][affected_capacity]" value="<%= h(lc.affected_capacity.to_s) %>" title="Capacidad afectada conocida" placeholder="Cap. afectada">
-            <input type="text" name="circuit_links[<%= ix %>][note]" value="<%= h(lc.note.to_s) %>" placeholder="nota / justificación">
+            <span class="sa-chiphead"><strong><%= h(snap['description'].presence || lc.carrier_ref.presence || lc.circuit) %></strong> · <%= h(snap['provider'] || snap['provider_name'] || 'Proveedor no registrado') %> · CID <%= h(snap['cid'] || lc.circuit) %> · <%= h(sa_capacity_label(snap)) %><% if lc.carrier_ref.present? && lc.carrier_ref != lc.circuit && lc.carrier_ref != snap['cid'].to_s %> · Ref. carrier <%= h(lc.carrier_ref) %><% end %><% if lc.source == 'netbox' && snap['url'] %> · <a target="_blank" href="<%= h(snap['url']) %>">NetBox</a><% end %></span>
+            <input type="text" name="circuit_links[<%= ix %>][carrier_ref]" value="<%= h(lc.carrier_ref.to_s) %>" title="Referencia usada ante el carrier" placeholder="Ref. carrier">
+            <input type="text" name="circuit_links[<%= ix %>][note]" value="<%= h(lc.note.to_s) %>" placeholder="Nota general del circuito">
             <button type="button" data-unlink="<%= ix %>" title="Retirar">×</button>
             <input type="hidden" name="circuit_links[<%= ix %>][link_id]" value="<%= lc.id %>">
             <input type="hidden" name="circuit_links[<%= ix %>][nb_id]" value="<%= lc.nb_circuit_id %>">
@@ -217,17 +219,17 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
             <div class="sa-nb-times" id="sa-times-<%= ix %>">
               <% times.each do |tm| %>
               <div class="sa-nb-trow">
-                <select name="circuit_intervals[<%= ix %>][][kind]"><%= options_for_select([['Técnica','tecnica'],['Degradación','degradacion'],['Exclusión','exclusion'],['Reconocida','reconocida']], tm.kind) %></select>
+                <select name="circuit_intervals[<%= ix %>][][kind]" title="Tipo de afectación del segmento"><%= options_for_select([['Indisponibilidad','tecnica'],['Degradación','degradacion'],['Intermitencia','intermitencia'],['Exclusión','exclusion'],['Reconocida','reconocida']], tm.kind) %></select>
                 <input type="datetime-local" name="circuit_intervals[<%= ix %>][][start_at]" value="<%= tm.start_at&.strftime('%Y-%m-%dT%H:%M') %>">
                 <input type="datetime-local" name="circuit_intervals[<%= ix %>][][end_at]" value="<%= tm.end_at&.strftime('%Y-%m-%dT%H:%M') %>">
-                <input type="text" name="circuit_intervals[<%= ix %>][][note]" value="<%= h(tm.note.to_s) %>" placeholder="nota">
+                <input type="text" name="circuit_intervals[<%= ix %>][][note]" value="<%= h(tm.note.to_s) %>" placeholder="Nota del segmento">
                 <button type="button" data-rmtime title="Retirar intervalo">×</button>
                 <span class="sa-dur" title="Duración automática"></span>
                 <span class="sa-rowerr"></span>
               </div>
               <% end %>
             </div>
-            <div class="sa-nb-tbtns"><button type="button" class="sa-mini" data-addtime="<%= ix %>">＋ Agregar intervalo</button><button type="button" class="sa-mini" data-copyticket="<%= ix %>" title="Copiar fechas originales del incidente">⧉ Copiar fechas del ticket</button><small>Propio: <%= obj_min %> min obj · <%= rec_min %> min rec</small></div>
+            <div class="sa-nb-tbtns"><button type="button" class="sa-mini" data-addtime="<%= ix %>">＋ Agregar intervalo</button><button type="button" class="sa-mini" data-copyticket="<%= ix %>" title="Copiar fechas originales del incidente">⧉ Copiar fechas del ticket</button></div>
           </div>
         <% end %>
       </div>
@@ -236,7 +238,6 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
         <input type="text" id="sa-nb-manual-note" placeholder="Justificación obligatoria">
         <button type="button" class="sa-btn" id="sa-nb-manual-add">Agregar manual</button>
       </div>
-      <em>CID NetBox original · referencia usada ante el carrier · escalamiento del incidente son tres datos distintos. Buscar no modifica nada; guardar asocia.</em>
     </div>
 </section>
 
@@ -250,11 +251,10 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 <div class="sa-grid">
   <div><label>Fecha y hora efectiva de reporte carrier</label><%= f.datetime_field :reported_at, value: @evaluation.reported_at, id: 'ev-reported-at' %></div>
   <div><label>Fecha de reclamación formal (envío)</label><%= f.date_field :sent_on, value: @evaluation.sent_on, id: 'ev-sent-on' %></div>
-  <div><label>Fecha límite de reclamación</label><%= f.date_field :claim_due_on, value: @evaluation.claim_due_on, id: 'ev-claim-due' %></div>
-  <div><label>Fuente del límite</label><%= f.select :claim_due_source, [['automática (referencia, no contractual)', 'auto'], ['manual justificada (referencia)', 'manual'], ['contractual confirmada', 'contractual']], selected: @evaluation.claim_due_source.presence || 'auto' %></div>
-  <div><label>Estado de reclamación</label><strong><%= sa_claim_status(@evaluation) %></strong> <span class="sa-hint">según envío y límite</span></div>
-  <div><label>Tiempos reconocidos (min)</label><%= f.number_field :acknowledged_minutes, value: @evaluation.acknowledged_minutes, id: 'ev-ack' %></div>
-  <div><label>Diferencia (min)</label><%= f.number_field :difference_minutes, value: @evaluation.difference_minutes, id: 'ev-diff', readonly: true %></div>
+  <div><label>Tiempo objetado (min, automático)</label><%= f.number_field :downtime_minutes, value: @evaluation.downtime_minutes, id: 'ev-downtime-d', readonly: true %></div>
+  <div><label>Tiempo reconocido (min)</label><%= f.number_field :acknowledged_minutes, value: @evaluation.acknowledged_minutes, id: 'ev-ack' %></div>
+  <div><label>Diferencia (min, automática)</label><%= f.number_field :difference_minutes, value: @evaluation.difference_minutes, id: 'ev-diff', readonly: true %></div>
+  <div class="full"><label>Reconocimiento y exclusiones por circuito</label><div class="sa-calc" id="ev-percircuit">Se calcula desde los intervalos de C.</div></div>
   <% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %>
   <div><label>Valor reclamado</label><%= f.number_field :credit_requested, value: @evaluation.credit_requested, step: 0.01 %></div>
   <div><label>Valor reconocido</label><%= f.number_field :credit_granted, value: @evaluation.credit_granted, step: 0.01 %></div>
@@ -269,6 +269,10 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 </section>
 <% end %>
 
+<% # Cierre del formulario principal: el bloque final queda fuera (el
+   # reopen genera su propio formulario; anidarlo lo inutiliza). %>
+<% end %>
+
 <% flow = (ServiceAssurance::CasesController::TRANSITION_FLOW[@sa_case.status] || []) %>
 <% if @sa_case.final? %>
 <div class="sa-flow">
@@ -277,7 +281,6 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
     <%= form_tag("/service_assurance/cases/#{@sa_case.id}/reopen", method: :post, style: 'display:inline') do %><%= submit_tag 'Reabrir', class: 'sa-btn' %><% end %>
   <% end %>
 </div>
-<% end %>
 <% end %>
 
 <dialog id="dlg-accept" class="sa-dlg">
@@ -295,7 +298,9 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 <dialog id="dlg-reject" class="sa-dlg">
   <h3>Cerrar conciliación como rechazada</h3>
   <p class="sa-hint">Motivo obligatorio. El tiempo solo si hubo reconocimiento parcial.</p>
-  <label>Motivo del rechazo *</label><textarea id="dlg-rej-motivo" rows="3" required></textarea>
+  <% rej_opts = FibrazoServiceAssurance::SettingsResolver.reason_catalog('rejection_reasons') %>
+  <label>Motivo del rechazo *</label><select id="dlg-rej-catalogo"><%= options_for_select([['Seleccione motivo', '']] + rej_opts.map { |c, l| [l, c] }) %></select>
+  <label>Observaciones *</label><textarea id="dlg-rej-motivo" rows="3" required></textarea>
   <label>Tiempo reconocido (min, si aplica)</label><input type="number" id="dlg-rej-min">
   <p class="sa-err" id="err-rej"></p>
   <menu>
@@ -305,8 +310,10 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 </dialog>
 <dialog id="dlg-discard" class="sa-dlg">
   <h3>Marcar como no aplica</h3>
-  <p class="sa-hint">Motivo obligatorio. Se limpia la decisión de ANS.</p>
-  <label>Motivo *</label><textarea id="dlg-dis-motivo" rows="3" required></textarea>
+  <p class="sa-hint">Motivo obligatorio. Preserva la decisión de no aplicación con responsable y fecha.</p>
+  <% dis_opts = FibrazoServiceAssurance::SettingsResolver.reason_catalog('noaplica_reasons') %>
+  <label>Motivo *</label><select id="dlg-dis-catalogo"><%= options_for_select([['Seleccione motivo', '']] + dis_opts.map { |c, l| [l, c] }) %></select>
+  <label>Observaciones *</label><textarea id="dlg-dis-motivo" rows="3" required></textarea>
   <p class="sa-err" id="err-dis"></p>
   <menu>
     <button type="button" id="dlg-dis-ok" class="sa-btn primary">Confirmar</button>
@@ -344,7 +351,7 @@ function saMarkEmpty(){
 document.getElementById('sa-form').addEventListener('input',function(){saMarkEmpty();});
 saMarkEmpty();
 function saMin(a,b){if(!a||!b)return null;var ms=new Date(b)-new Date(a);if(isNaN(ms)||ms<=0)return null;return Math.round(ms/60000);}
-function saHuman(m){if(m==null)return '—';var h=Math.floor(m/60);return h>0?h+'h '+(m%60)+'m':m+' min';}
+function saHuman(m){if(m==null)return '—';if(m<60)return m+' min';var h=Math.floor(m/60),r=m%60;return r===0?h+' h':h+' h '+r+' min';}
 function saToLocal(v){if(!v)return '';var d=new Date(v.replace(' ','T'));if(isNaN(d))return '';var p=function(n){return (n<10?'0':'')+n;};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes());}
 function saEl(id){return document.getElementById(id);}
 function saRowMin(row){
@@ -356,7 +363,7 @@ function saRowErr(row,msg){var el=row.querySelector('.sa-rowerr');if(el)el.textC
 function saRowDur(row){
   var d=row.querySelector('.sa-dur');if(!d)return;
   var m=saRowMin(row);
-  d.textContent=(m==null)?'':(m<60?(m+' min'):(Math.floor(m/60)+'h '+(m%60)+'m'));
+  d.textContent=(m==null)?'':saHuman(m);
   d.title=(m==null)?'':(m+' min exactos');
 }
 function saCircuitRanges(){
@@ -383,7 +390,7 @@ function saUnionMin(ranges){
 }
 function saSumChip(ix){
   var box=document.getElementById('sa-sum-'+ix);if(!box)return;
-  var t={tecnica:0,degradacion:0,exclusion:0,reconocida:0};
+  var t={tecnica:0,degradacion:0,intermitencia:0,exclusion:0,reconocida:0};
   var chip=document.querySelector('.sa-nb-chip[data-ix="'+ix+'"]');if(!chip)return;
   chip.querySelectorAll('.sa-nb-trow').forEach(function(row){
     var kind=(row.querySelector('select')||{}).value||'';
@@ -391,11 +398,26 @@ function saSumChip(ix){
     t[kind]+=m;
   });
   var parts=[];
-  if(t.tecnica)parts.push('Indisponibilidad total: '+saHuman(t.tecnica));
+  if(t.tecnica)parts.push('Indisponibilidad: '+saHuman(t.tecnica));
   if(t.degradacion)parts.push('Degradación: '+saHuman(t.degradacion));
-  if(t.exclusion)parts.push('Exclusiones: '+saHuman(t.exclusion));
-  if(t.reconocida)parts.push('Reconocido circuito: '+saHuman(t.reconocida));
-  box.textContent=parts.length?('Resumen: '+parts.join(' · ')+' (reconocidas/exclusiones no suman como caídas nuevas)'):'Sin intervalos con tiempos válidos.';
+  if(t.intermitencia)parts.push('Intermitencia: '+saHuman(t.intermitencia));
+  if(t.exclusion)parts.push('Excluido: '+saHuman(t.exclusion));
+  if(t.reconocida)parts.push('Reconocido: '+saHuman(t.reconocida));
+  box.textContent=parts.length?('Total circuito: '+parts.join(' · ')):'Sin intervalos con tiempos válidos.';
+}
+function saImpactPreview(){
+  var kinds={};
+  document.querySelectorAll('#sa-nb-chips .sa-nb-trow').forEach(function(row){
+    var kind=(row.querySelector('select')||{}).value||'';
+    if(saRowMin(row)!=null&&kind)kinds[kind]=true;
+  });
+  var aff=[];
+  if(kinds.tecnica)aff.push('tecnica');
+  if(kinds.degradacion)aff.push('degradacion');
+  if(kinds.intermitencia)aff.push('intermitencia');
+  if(!aff.length)return 'Pendiente de clasificación';
+  if(aff.length===1)return aff[0]==='tecnica'?'Indisponibilidad':(aff[0]==='degradacion'?'Degradación':'Intermitencia');
+  return 'Afectación mixta';
 }
 function saRefreshRows(){
   document.querySelectorAll('#sa-nb-chips .sa-nb-trow').forEach(function(row){
@@ -407,17 +429,34 @@ function saRefreshRows(){
 function saCalc(){
   saRefreshRows();
   var cm=saUnionMin(saCircuitRanges());
-  var cc=saEl('calc-contract');if(cc)cc.textContent=cm+' min';
-  var ch=saEl('calc-contract-h');if(ch)ch.textContent=saHuman(cm);
+  var cc=saEl('calc-contract');if(cc)cc.textContent=saHuman(cm);
+  var ch=saEl('calc-contract-h');if(ch)ch.textContent='('+cm+' min exactos)';
   var dtEl=saEl('ev-downtime');
-  if(dtEl)dtEl.value=cm;
+  if(dtEl){dtEl.value=cm;dtEl.title=cm+' min exactos';}
+  var dtD=document.getElementById('ev-downtime-d');if(dtD)dtD.value=cm;
+  var cmn=saEl('calc-circmin');
+  var brute=0;
+  document.querySelectorAll('#sa-nb-chips .sa-nb-chip').forEach(function(chip){
+    chip.querySelectorAll('.sa-nb-trow').forEach(function(row){
+      var kind=(row.querySelector('select')||{}).value||'';
+      var m=saRowMin(row);
+      if(kind==='tecnica'&&m!=null)brute+=m;
+    });
+  });
+  if(cmn)cmn.textContent=(brute>cm)?(' · Afectación acumulada de circuitos: '+saHuman(brute)+' ('+brute+' min)'):
+    ((document.querySelectorAll('#sa-nb-chips .sa-nb-chip').length>1)?' · Afectación acumulada de circuitos: '+saHuman(brute):'');
+  var imp=saImpactPreview();
+  var ci=saEl('calc-impact');if(ci)ci.textContent=imp;
+  var ei=saEl('ev-impact');if(ei)ei.textContent=imp;
   var ak=parseInt(((saEl('ev-ack'))||{}).value,10);
   var df=saEl('ev-diff');
   var dv=!isNaN(ak)?(cm-ak):parseInt((df||{}).value,10);
   var cd=saEl('calc-diff');if(cd)cd.textContent=(!isNaN(dv)&&dv!=null)?(dv+' min'):'—';
   if(!isNaN(ak)&&df)df.value=cm-ak;
+  var af=saEl('evaluation_affected_customers');var ccl=saEl('calc-clientes');
+  if(ccl&&af)ccl.textContent=af.value===''?'—':af.value;
 }
-var saTimer=null;
+var saTimer=null,saSaveSeq=0,saSaveShown=0,saSavePromise=null;
 function saAutosave(){
   var badge=document.getElementById('sa-saved');
   badge.textContent='Guardando…';
@@ -425,52 +464,80 @@ function saAutosave(){
   var fd=new FormData(form);
   fd.append('transition','save');
   var token=(document.querySelector('meta[name=csrf-token]')||{}).content;
-  fetch(form.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':token||''}})
-    .then(function(r){return r.json();})
-    .then(function(j){
-      if(j.ok){
-        badge.textContent='Guardado '+j.saved_at;
-        if(j.lock_version!=null)document.getElementById('ev-lock').value=j.lock_version;
-        if(j.downtime!=null)document.getElementById('ev-downtime').value=j.downtime;
-        if(j.difference!=null)document.getElementById('ev-diff').value=j.difference;
-        saApplyTabs(j.tab_states);
-        saCalc();saMarkEmpty();
-      }else{badge.textContent='Error: '+(j.error||'no guardado');}
+  var seq=++saSaveSeq;
+  saSavePromise=fetch(form.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':token||''}})
+    .then(function(r){return r.json().then(function(j){return {r:r,j:j};});})
+    .then(function(o){
+      // Solo el último guardado pinta: respuestas viejas en vuelo se descartan.
+      if(seq<saSaveSeq)return;
+      // 409 (autosave y clic casi simultáneos): reintentar una vez con el
+      // lock fresco que devuelve el servidor, sin molestar al usuario.
+      if(o.r.status===409&&!o.j.retried_once){
+        var lv=document.getElementById('ev-lock');
+        if(lv&&o.j.lock_version)lv.value=o.j.lock_version;
+        saSaveSeq++;var seq2=saSaveSeq;
+        var fd2=new FormData(form);fd2.append('transition','save');
+        saSavePromise=fetch(form.action,{method:'PATCH',body:fd2,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':token||''}})
+          .then(function(r){return r.json().then(function(j){j.retried_once=true;return {r:r,j:j};});})
+          .then(function(o2){if(seq2<saSaveSeq)return;handleSaveResp(o2,badge);});
+        return;
+      }
+      handleSaveResp(o,badge);
     })
-    .catch(function(){saShowRowErr('Sin conexión: no guardado');badge.textContent='Sin conexión: no guardado';});
+    .catch(function(){if(seq<saSaveSeq)return;saShowRowErr('Sin conexión: no guardado');badge.textContent='Sin conexión: no guardado';badge.classList.add('sa-err');});
+  return saSavePromise;
+}
+function handleSaveResp(o,badge){
+  saSaveShown=saSaveSeq;
+  if(o.j.ok){saApplyServer(o.j);}
+  else{
+    badge.textContent='Error: '+(o.j.error||'no guardado');
+    badge.classList.add('sa-err');
+    var egA=document.getElementById('sa-err-goto');
+    if(egA)egA.style.display=(/intervalo \d+/i.test(o.j.error||''))?'inline':'none';
+    saShowRowErr(o.j.error||'no guardado');
+  }
 }
 document.getElementById('sa-form').addEventListener('input',function(){saCalc();clearTimeout(saTimer);saTimer=setTimeout(saAutosave,1500);});
-// P9 P0: puerta ANS. Sin decisión: resto deshabilitado. No: solo motivo + cierre.
+// P9.2 §3: puerta ANS con ocultación real. Sin decisión: solo A + selector.
+// No: solo A + motivo + cierre. Sí: B + C (+ D según estado).
 function saApplyAnsGate(){
   var sel=document.getElementById('ev-ans');
   var v=sel?(String(sel.value||'')):'';
-  var grid=document.getElementById('ev-b-grid');
-  var noBox=document.getElementById('ev-noaplica');
   var on=(v==='True'||v==='1'||v===true||v==='true');
   var no=(v==='False'||v==='0'||v===false||v==='false');
-  if(grid)grid.querySelectorAll('input,select,textarea,button').forEach(function(el){el.disabled=!on;});
-  document.querySelectorAll('#panel-c,#panel-d').forEach(function(p){p.style.display=(!on)?'none':'';});
-  document.querySelectorAll('.sa-flow button[data-t],.sa-flow button[type="submit"]').forEach(function(btn){btn.style.display=no?'none':'';});
-  document.querySelectorAll('.sa-flow button[data-t]').forEach(function(btn){var t=btn.getAttribute('data-t');if(!on&&(t==='to_conciliate'||t==='close_accepted'||t==='close_rejected'))btn.style.display='none';});
-  var dis=document.getElementById('btn-discard');if(dis)dis.style.display=(!on&&!no)?'none':'';
+  var showBC=on;
+  ['tab-b','tab-c','tab-d'].forEach(function(id){
+    var t=document.getElementById(id);if(t)t.style.display=showBC?'':'none';
+  });
+  ['panel-b','panel-c'].forEach(function(id){
+    var p=document.getElementById(id);if(p)p.style.display=showBC?'':'none';
+  });
+  var pd=document.getElementById('panel-d');if(pd)pd.style.display=showBC?'':'none';
+  var noBox=document.getElementById('ev-noaplica');
   if(noBox)noBox.style.display=no?'':'none';
+  var opEv=document.getElementById('sa-op-eval');
+  if(opEv)opEv.style.display=no?'none':'';
+  var dis=document.getElementById('btn-discard');if(dis)dis.style.display=(!on&&!no)?'none':'';
+  document.querySelectorAll('.sa-flow button[data-t],.sa-flow button[type="submit"]').forEach(function(btn){btn.style.display=no?'none':'';});
+  document.querySelectorAll('.sa-flow button[data-t]').forEach(function(btn){
+    var t=btn.getAttribute('data-t');
+    if(!on&&(t==='to_conciliate'||t==='close_accepted'||t==='close_rejected'))btn.style.display='none';
+  });
   var ansBox=document.getElementById('ev-ans-wrap');if(ansBox)ansBox.style.display='';
 }
 var evAns=document.getElementById('ev-ans');
 if(evAns)evAns.addEventListener('change',function(){saApplyAnsGate();saCalc();saAutosave();});
 saApplyAnsGate();
-// Botón Cerrar-No aplica: confirma motivo y consecuencias, usa transición discard.
+// Botón Cerrar-No aplica: abre el diálogo responsive (motivo obligatorio).
 var btnNoAp=document.getElementById('btn-noaplica');
 if(btnNoAp)btnNoAp.addEventListener('click',function(){
+  var dlg=document.getElementById('dlg-discard');if(!dlg)return;
+  var cat=(document.getElementById('ev-noaplica-catalogo')||{}).value||'';
   var mo=(document.getElementById('ev-noaplica-motivo')||{}).value||'';
-  if(!mo.trim()){alert('Indique el motivo de no aplicación de ANS');return;}
-  if(!confirm('Cerrar el caso como No aplica ANS con este motivo? Se registra responsable, fecha y transición en la auditoría. El ticket original no se modifica.'))return;
-  var form=document.getElementById('sa-form');
-  var fd=new FormData(form);fd.set('transition','discard');
-  var badge=document.getElementById('sa-saved');badge.textContent='Cerrando…';
-  fetch(form.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':(document.querySelector('meta[name=csrf-token]')||{}).content||''}})
-  .then(function(r){return r.json();}).then(function(j){if(j.ok){location.reload();}else{badge.textContent='Error: '+(j.error||'no guardado');}})
-  .catch(function(){badge.textContent='Sin conexión: no guardado';});
+  var dc=document.getElementById('dlg-dis-catalogo');if(dc)dc.value=cat;
+  var dm=document.getElementById('dlg-dis-motivo');if(dm)dm.value=mo;
+  if(dlg.showModal)dlg.showModal();
 });
 function saApplyTabs(ts){
   if(!ts)return;
@@ -484,12 +551,9 @@ function saApplyTabs(ts){
 }
 function saNowLocal(){var d=new Date();var p=function(n){return (n<10?'0':'')+n;};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes());}
 function saLimits(){
-  var f=document.getElementById('sa-form');
-  var t0=saToLocal(f.getAttribute('data-ticket-start'))||'';
-  var now=saNowLocal();
-  document.querySelectorAll('.sa-nb-trow input[type="datetime-local"]').forEach(function(el){
-    if(t0)el.min=t0;el.max=now;
-  });
+  // Sin min/max nativos: un intervalo histórico fuera de ventana bloqueaba el
+  // submit del navegador sin mensaje. La validación vive en el servidor
+  // (grandfathering) + saRefreshRows/saRowMin en cliente.
 }
 function saWarn(items,title,sub){
   var dlg=document.getElementById('dlg-warn'),ul=document.getElementById('dlg-warn-list');
@@ -500,9 +564,15 @@ function saWarn(items,title,sub){
   if(dlg.showModal)dlg.showModal();
 }
 document.getElementById('dlg-warn-ok').addEventListener('click',function(){document.getElementById('dlg-warn').close();});
+document.getElementById('sa-err-goto').addEventListener('click',function(e){
+  e.preventDefault();
+  document.querySelector('[data-tab="panel-c"]').click();
+  var first=document.querySelector('#sa-nb-chips .sa-rowerr:not(:empty)');
+  if(first)first.scrollIntoView({block:'center'});
+});
 // Pre-chequeo flotante antes de enviar a conciliación (el servidor valida de nuevo).
 function saMissingB(){
-  var need=[['evaluation_provider','Proveedor'],['evaluation_external_case','Número de escalamiento carrier'],['evaluation_service_id','ID del servicio'],['evaluation_affected_customers','Clientes afectados'],['evaluation_ans_applies','¿Aplica ANS?'],['evaluation_reported_on','Fecha de reporte / envío']];
+  var need=[['evaluation_external_case','Número de escalamiento carrier'],['evaluation_affected_customers','Clientes afectados']];
   var nIv=0;
   document.querySelectorAll('#sa-nb-chips .sa-nb-trow').forEach(function(row){if(saRowMin(row)!=null)nIv++;});
   if(!nIv)need.push(['','Al menos un intervalo válido en C (fuente de tiempos)']);
@@ -528,11 +598,13 @@ function saNbLinked(){
   return ids;
 }
 function saNbTimeRow(ix,kind,st,en,note){
-  return '<div class="sa-nb-trow"><select name="circuit_intervals['+ix+'][][kind]">'
-    +[['tecnica','Técnica'],['degradacion','Degradación'],['exclusion','Exclusión'],['reconocida','Reconocida']].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===kind?' selected':'')+'>'+o[1]+'</option>';}).join('')
+  var f=document.getElementById('sa-form');
+  var t0=f?(f.getAttribute('data-tmin')||''):'',t1=f?(f.getAttribute('data-tmax')||''):'';
+  return '<div class="sa-nb-trow"><select name="circuit_intervals['+ix+'][][kind]" title="Tipo de afectación del segmento">'
+    +[['tecnica','Indisponibilidad'],['degradacion','Degradación'],['intermitencia','Intermitencia'],['exclusion','Exclusión'],['reconocida','Reconocida']].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===kind?' selected':'')+'>'+o[1]+'</option>';}).join('')
     +'</select><input type="datetime-local" name="circuit_intervals['+ix+'][][start_at]" value="'+saNbEscape(st||'')+'">'
     +'<input type="datetime-local" name="circuit_intervals['+ix+'][][end_at]" value="'+saNbEscape(en||'')+'">'
-    +'<input type="text" name="circuit_intervals['+ix+'][][note]" value="'+saNbEscape(note||'')+'" placeholder="nota">'
+    +'<input type="text" name="circuit_intervals['+ix+'][][note]" value="'+saNbEscape(note||'')+'" placeholder="Nota del segmento">'
     +'<button type="button" data-rmtime title="Retirar intervalo">×</button><span class="sa-dur"></span><span class="sa-rowerr"></span></div>';
 }
 document.getElementById('sa-nb-chips').addEventListener('input',function(e){
@@ -540,8 +612,24 @@ document.getElementById('sa-nb-chips').addEventListener('input',function(e){
   if(!row)return;
   saRowDur(row);
   var chip=row.closest('.sa-nb-chip');
-  if(chip)saSumChip(chip.getAttribute('data-ix'));
+  if(chip){
+    saSumChip(chip.getAttribute('data-ix'));
+    // Edición manual: la copia vuelve a estar disponible para ese circuito.
+    var cp=chip.querySelector('[data-copyticket]');
+    if(cp&&e.target.matches('input[name$="[start_at]"],input[name$="[end_at]"]')){
+      cp.disabled=false;cp.title='Copiar fechas originales del incidente';
+    }
+  }
   saCalc();
+});
+// Al cargar: filas con nota del ticket quedan marcadas (no duplicar tras reload).
+document.querySelectorAll('#sa-nb-chips .sa-nb-chip').forEach(function(chip){
+  var marked=false;
+  chip.querySelectorAll('.sa-nb-trow').forEach(function(row){
+    var n=row.querySelector('input[name$="[note]"]');
+    if(n&&n.value.trim()==='fechas del ticket'){row.classList.add('sa-ticket');marked=true;}
+  });
+  if(marked){var cp=chip.querySelector('[data-copyticket]');if(cp){cp.disabled=true;cp.title='Fechas del ticket aplicadas. Edite una fecha para volver a copiar.';}}
 });
 function saNbAddChip(d){
   var linked=saNbLinked();
@@ -549,40 +637,46 @@ function saNbAddChip(d){
   if(d.manual_cid&&linked['m'+d.manual_cid.toLowerCase()])return;
   var ix=saNbIx++;
   var div=document.createElement('div');div.className='sa-nb-chip';div.setAttribute('data-ix',ix);
-  div.innerHTML='<span><strong>'+saNbEscape(d.label)+'</strong> · '+saNbEscape(d.sub)+(d.url?' · <a target="_blank" href="'+saNbEscape(d.url)+'">NetBox</a>':'')+'</span>'
-    +'<input type="text" name="circuit_links['+ix+'][carrier_ref]" value="'+saNbEscape(d.ref||'')+'" title="Identificador usado ante el carrier" placeholder="Ref. carrier">'
-    +'<input type="text" name="circuit_links['+ix+'][affected_capacity]" value="" title="Capacidad afectada conocida" placeholder="Cap. afectada">'
-    +'<input type="text" name="circuit_links['+ix+'][note]" value="" placeholder="nota / justificación">'
+  div.innerHTML='<span class="sa-chiphead"><strong>'+saNbEscape(d.label)+'</strong> · '+saNbEscape(d.sub)+(d.url?' · <a target="_blank" href="'+saNbEscape(d.url)+'">NetBox</a>':'')+'</span>'
+    +'<input type="text" name="circuit_links['+ix+'][carrier_ref]" value="'+saNbEscape(d.ref||'')+'" title="Referencia usada ante el carrier" placeholder="Ref. carrier">'
+    +'<input type="text" name="circuit_links['+ix+'][note]" value="'+saNbEscape(d.note||'')+'" placeholder="Nota general del circuito">'
     +'<button type="button" data-unlink title="Retirar">×</button>'
     +'<input type="hidden" name="circuit_links['+ix+'][nb_id]" value="'+(d.nb_id||'')+'">'
     +'<input type="hidden" name="circuit_links['+ix+'][manual_cid]" value="'+saNbEscape(d.manual_cid||'')+'">'
     +'<div class="sa-nb-times" id="sa-times-'+ix+'"></div>'
+    +'<div class="sa-nbsum" id="sa-sum-'+ix+'"></div>'
     +'<div class="sa-nb-tbtns"><button type="button" class="sa-mini" data-addtime="'+ix+'">＋ Agregar intervalo</button><button type="button" class="sa-mini" data-copyticket="'+ix+'" title="Copiar fechas originales del incidente">⧉ Copiar fechas del ticket</button></div>';
   document.getElementById('sa-nb-chips').appendChild(div);
 }
 document.getElementById('sa-nb-chips').addEventListener('click',function(e){
   var t=e.target;
   var un=t.closest? t.closest('[data-unlink]'):null;
-  if(un){var chip=t.closest? t.closest('.sa-nb-chip'):null;if(chip)chip.remove();return;}
+  if(un){var chip=t.closest? t.closest('.sa-nb-chip'):null;if(chip){chip.remove();saClearErr();saCalc();saAutosave();}return;}
   var rm=t.closest? t.closest('[data-rmtime]'):null;
-  if(rm){var row=t.closest? t.closest('.sa-nb-trow'):null;if(row)row.remove();return;}
+  if(rm){var row=t.closest? t.closest('.sa-nb-trow'):null;if(row){var chip0=row.closest?row.closest('.sa-nb-chip'):null;row.remove();saClearErr();saCalc();saAutosave();
+    if(chip0&&!chip0.querySelector('.sa-nb-trow.sa-ticket')){var cp0=chip0.querySelector('[data-copyticket]');if(cp0){cp0.disabled=false;cp0.title='Copiar fechas originales del incidente';}}}return;}
   var add=t.closest? t.closest('[data-addtime]'):null;
   if(add){var ix=add.getAttribute('data-addtime');var box=document.getElementById('sa-times-'+ix);if(box){var w=document.createElement('div');w.innerHTML=saNbTimeRow(ix,'tecnica','','','');box.appendChild(w.firstChild);}return;}
   var cp=t.closest? t.closest('[data-copyticket]'):null;
   if(cp){
+    if(cp.disabled)return;
     var ix2=cp.getAttribute('data-copyticket');var box2=document.getElementById('sa-times-'+ix2);
     var f=document.getElementById('sa-form');
     var s=saToLocal(f.getAttribute('data-ticket-start')),e2=saToLocal(f.getAttribute('data-ticket-end'));
+    if(!s||!e2){saWarn(['El ticket no registra inicio y fin de falla. Complete el intervalo manualmente.'],'Copiar fechas','Sin fechas de origen:');return;}
     if(box2){
-      var target=box2.querySelector('.sa-nb-trow.sa-sel');
+      var target=box2.querySelector('.sa-nb-trow.sa-sel')||box2.querySelector('.sa-nb-trow.sa-ticket');
       if(target){
         var si=target.querySelector('input[name$="[start_at]"]'),ei=target.querySelector('input[name$="[end_at]"]');
         if(si&&s)si.value=s;if(ei&&e2)ei.value=e2;
+        target.classList.add('sa-ticket');
         saRowDur(target);saCalc();saAutosave();
       }else{
         var w2=document.createElement('div');w2.innerHTML=saNbTimeRow(ix2,'tecnica',s,e2,'fechas del ticket');
-        var node=w2.firstChild;box2.appendChild(node);saRowDur(node);saLimits();saCalc();saAutosave();
+        var node=w2.firstChild;node.classList.add('sa-ticket');box2.appendChild(node);saRowDur(node);saLimits();saCalc();saAutosave();
       }
+      // Copia consumida: se deshabilita hasta edición manual (no duplicar).
+      cp.disabled=true;cp.title='Fechas del ticket aplicadas. Edite una fecha para volver a copiar.';
     }
     return;
   }
@@ -605,29 +699,65 @@ if(saForm)saForm.addEventListener('submit',function(e){
   fetch(saForm.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':(document.querySelector('meta[name=csrf-token]')||{}).content||''}})
   .then(function(r){return r.json().then(function(j){return {st:r.status,j:j};});})
   .then(function(r){
-    if(r.j.ok){
-      if(badge)badge.textContent='Guardado '+r.j.saved_at;
-      document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
-      if(r.j.downtime!=null){var d=document.getElementById('ev-downtime');if(d)d.value=r.j.downtime;}
-      if(r.j.difference!=null){var df=document.getElementById('ev-diff');if(df)df.value=r.j.difference;}
-      var lv=document.getElementById('ev-lock');if(lv&&r.j.lock_version)lv.value=r.j.lock_version;
-      if(r.j.tab_states){Object.keys(r.j.tab_states).forEach(function(k){var tb=document.querySelector('[data-tab="panel-'+k+'"]');if(tb){tb.classList.toggle('ok',!!r.j.tab_states[k]);tb.classList.toggle('todo',!r.j.tab_states[k]);}});}
-      saCalc();
-    }else{
+    if(r.j.ok){saApplyServer(r.j);}
+    else{
       saShowRowErr(r.j.error||'no guardado');
-      if(badge)badge.textContent='Error: '+(r.j.error||'no guardado');
+      if(badge){badge.textContent='Error: '+(r.j.error||'no guardado');badge.classList.add('sa-err');}
+      var eg=document.getElementById('sa-err-goto');
+      if(eg)eg.style.display=(/intervalo \d+/i.test(r.j.error||''))?'inline':'none';
     }
   })
-  .catch(function(){if(badge)badge.textContent='Sin conexión: no guardado';});
+  .catch(function(){var b2=document.getElementById('sa-saved');if(b2){b2.textContent='Sin conexión: no guardado';b2.classList.add('sa-err');}});
 });
+// Aplica el resultado autoritativo del servidor a B/C/D sin recargar.
+function saApplyServer(j){
+  var badge=document.getElementById('sa-saved');
+  if(badge){badge.textContent='Guardado '+j.saved_at;badge.classList.remove('sa-err');}
+  var eg0=document.getElementById('sa-err-goto');if(eg0)eg0.style.display='none';
+  document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
+  if(j.downtime!=null){var d=document.getElementById('ev-downtime');if(d){d.value=j.downtime;d.title=j.downtime+' min exactos';}var dd=document.getElementById('ev-downtime-d');if(dd)dd.value=j.downtime;}
+  if(j.difference!=null){var df=document.getElementById('ev-diff');if(df)df.value=j.difference;}
+  if(j.provider!=null){var pv=document.getElementById('ev-provider');if(pv)pv.textContent=j.provider||'—';}
+  if(j.impact!=null){var im=document.getElementById('ev-impact');if(im)im.textContent=j.impact||'Pendiente de clasificación';}
+  if(j.acknowledged!=null){var ak=document.getElementById('ev-ack');if(ak&&document.activeElement!==ak)ak.value=j.acknowledged;}
+  var lv=document.getElementById('ev-lock');if(lv&&j.lock_version)lv.value=j.lock_version;
+  if(j.tab_states){Object.keys(j.tab_states).forEach(function(k){var tb=document.querySelector('[data-tab="panel-'+k+'"]');if(tb){tb.classList.toggle('ok',!!j.tab_states[k]);tb.classList.toggle('todo',!j.tab_states[k]);}});}
+  if(j.circuit_minutes)saApplyPercircuit(j.circuit_minutes);
+  var cc=document.getElementById('calc-clientes');if(cc&&j.affected!=null)cc.textContent=j.affected;
+  saApplyAnsGate();saCalc();
+}
+// Reconocimiento y exclusiones por circuito (datos reales de intervalos).
+function saApplyPercircuit(cm){
+  var box=document.getElementById('ev-percircuit');if(!box||!cm)return;
+  var per=cm.per_circuit||{};
+  var lines=[];
+  Object.keys(per).forEach(function(cid){
+    var m=per[cid]||{};
+    var parts=[];
+    if(m.tech_union)parts.push('Indisponibilidad: '+saHuman(m.tech_union));
+    if(m.deg)parts.push('Degradación: '+saHuman(m.deg));
+    if(m.inter)parts.push('Intermitencia: '+saHuman(m.inter));
+    if(m.excl)parts.push('Excluido: '+saHuman(m.excl));
+    if(m.rec)parts.push('Reconocido: '+saHuman(m.rec));
+    if(parts.length)lines.push('Circuito '+cid+': '+parts.join(' · '));
+  });
+  box.textContent=lines.length?lines.join(' | '):'Sin intervalos con tiempos válidos.';
+}
+// Limpia errores de fila al modificar el DOM (evita fantasmas de autosaves viejos).
+function saClearErr(){
+  document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
+}
 // Muestra el error junto a la fila indicada ("Circuito IX fila N: ...") + badge.
 function saShowRowErr(msg){
   document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
   var m=/Circuito (\d+) fila (\d+):/.exec(msg||'');
-  if(m){
-    var box=document.getElementById('sa-times-'+m[1]);
-    if(box){var row=box.querySelectorAll('.sa-nb-trow')[parseInt(m[2],10)-1];if(row){var el=row.querySelector('.sa-rowerr');if(el)el.textContent=msg;row.scrollIntoView({block:'nearest'});return;}}
+  var box=m?document.getElementById('sa-times-'+m[1]):null;
+  var row=box?box.querySelectorAll('.sa-nb-trow')[parseInt(m[2],10)-1]:null;
+  if(!row){
+    var m2=/fila (\d+):/.exec(msg||'');
+    if(m2){var first=document.querySelector('#sa-nb-chips .sa-nb-trow');if(first)row=first;}
   }
+  if(row){var el=row.querySelector('.sa-rowerr');if(el)el.textContent=msg;row.scrollIntoView({block:'nearest'});}
 }
 document.querySelectorAll('[data-goto]').forEach(function(b){
   b.addEventListener('click',function(){
@@ -643,7 +773,7 @@ var saNbQ=document.getElementById('sa-nb-q');
 if(saNbQ){saNbQ.addEventListener('input',function(){
   clearTimeout(saNbTimer);
   saNbTimer=setTimeout(function(){
-    var prov=(document.getElementById('evaluation_provider')||{}).value||'';
+    var prov='';
     var box=document.getElementById('sa-nb-results');
     var url='/service_assurance/cases/netbox_search?q='+encodeURIComponent(saNbQ.value)+'&provider='+encodeURIComponent(prov);
     fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}})
@@ -666,7 +796,7 @@ if(saNbManual){saNbManual.addEventListener('click',function(){
   var cid=document.getElementById('sa-nb-manual-cid').value.trim();
   var note=document.getElementById('sa-nb-manual-note').value.trim();
   if(!cid||!note){saWarn(['Referencia manual requiere CID y justificación'],'Referencia manual','Complete ambos campos:');return;}
-  saNbAddChip({manual_cid:cid,label:cid,sub:'manual — pendiente de validación',ref:cid});
+  saNbAddChip({manual_cid:cid,label:cid,sub:'manual — pendiente de validación',ref:cid,note:note});
   document.getElementById('sa-nb-manual-cid').value='';document.getElementById('sa-nb-manual-note').value='';
 });}
 // Envío de modales por fetch: éxito recarga, error muestra advertencia flotante
@@ -714,24 +844,37 @@ if(btnD){btnD.addEventListener('click',function(){
 document.getElementById('dlg-dis-cancel').addEventListener('click',function(){dlgD.close();});
 // Envío de modales por fetch: sin recargas ni diálogos del navegador.
 function saErr(id,msg){var e=document.getElementById(id);if(e){e.textContent=msg||'';e.style.display=msg?'block':'none';}}
-function saModalPost(transition,extra,dlg,errId){
+function saModalPost(transition,extra,dlg,errId,retried){
+  // Espera al autoguardado en vuelo para no enviar un lock obsoleto.
+  var wait=(window.saSavePromise&&window.saSavePromise.then)?window.saSavePromise.catch(function(){}):Promise.resolve();
+  wait.then(function(){saModalSend(transition,extra,dlg,errId,!!retried);});
+}
+function saModalSend(transition,extra,dlg,errId,retried){
   var form=document.getElementById('sa-form');
   var fd=new FormData(form);fd.set('transition',transition);
   for(var k in extra){fd.set('evaluation['+k+']',extra[k]);}
   var badge=document.getElementById('sa-saved');
   badge.textContent='Enviando…';
   fetch(form.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':(document.querySelector('meta[name=csrf-token]')||{}).content||''}})
-  .then(function(r){return r.json().then(function(j){return {st:r.status,j:j};});})
+  .then(function(r){return r.json().then(function(j){return {st:r.status,j:j};},function(){return {st:r.status,j:null};});})
   .then(function(o){
-    if(o.j.ok){dlg.close();location.reload();}
-    else{var msg=o.j.error||'no guardado';badge.textContent='Error: '+msg;saErr(errId,msg);}
+    if(o.j&&o.j.ok){dlg.close();location.reload();}
+    else if(o.st===409&&!retried){
+      // Lock obsoleto: el servidor devuelve el fresco; reintentar una vez.
+      if(o.j&&o.j.lock_version){var lv=document.getElementById('ev-lock');if(lv)lv.value=o.j.lock_version;}
+      badge.textContent='Reintentando…';
+      saModalSend(transition,extra,dlg,errId,true);
+    }
+    else{var msg=(o.j&&o.j.error)||('Error del servidor (HTTP '+o.st+')');badge.textContent='Error: '+msg;saErr(errId,msg);}
   }).catch(function(){saErr(errId,'Sin conexión: no guardado');});
 }
 document.getElementById('dlg-dis-ok').addEventListener('click',function(){
+  var cat=(document.getElementById('dlg-dis-catalogo')||{}).value||'';
   var mo=document.getElementById('dlg-dis-motivo').value;
-  if(!mo.trim()){saErr('err-dis','Indique el motivo');return;}
+  if(!cat){saErr('err-dis','Seleccione el motivo');return;}
+  if(!mo.trim()){saErr('err-dis','Indique las observaciones');return;}
   saErr('err-dis','');
-  saModalPost('discard',{conciliation_notes:mo},dlgD,'err-dis');
+  saModalPost('discard',{noaplica_reason:cat,conciliation_notes:mo},dlgD,'err-dis');
 });
 document.getElementById('dlg-acc-ok').addEventListener('click',function(){
   var d=document.getElementById('dlg-acc-date').value,m=document.getElementById('dlg-acc-min').value,mo=document.getElementById('dlg-acc-motivo').value;
@@ -742,10 +885,12 @@ document.getElementById('dlg-acc-ok').addEventListener('click',function(){
   saModalPost('close_accepted',{reported_on:d,acknowledged_minutes:m,conciliation_notes:mo},dlgA,'err-acc');
 });
 document.getElementById('dlg-rej-ok').addEventListener('click',function(){
+  var cat=(document.getElementById('dlg-rej-catalogo')||{}).value||'';
   var mo=document.getElementById('dlg-rej-motivo').value,m=document.getElementById('dlg-rej-min').value;
-  if(!mo.trim()){saErr('err-rej','Indique el motivo del rechazo');return;}
+  if(!cat){saErr('err-rej','Seleccione el motivo del rechazo');return;}
+  if(!mo.trim()){saErr('err-rej','Indique las observaciones');return;}
   saErr('err-rej','');
-  var extra={conciliation_notes:mo};if(m!=='')extra.acknowledged_minutes=m;
+  var extra={rejection_reason:cat,conciliation_notes:mo};if(m!=='')extra.acknowledged_minutes=m;
   saModalPost('close_rejected',extra,dlgR,'err-rej');
 });
 saCalc();
