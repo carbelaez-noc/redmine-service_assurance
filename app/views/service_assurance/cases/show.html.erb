@@ -172,11 +172,11 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
   </div>
   <% end %>
   <p><strong>Descripción:</strong></p>
-  <div class="wiki"><%= textilizable(@issue.description) %></div>
+  <div class="wiki"><%= textilizable(@issue, :description) %></div>
   <p><%= link_to 'Ver notas y avances en el ticket →', issue_path(@issue), target: '_blank' %>
   <% if @attachments.any? %>
   · <strong>Adjuntos (<%= @attachments.size %>):</strong>
-  <% @attachments.each do |a| %><%= link_to a.filename, attachment_path(a) %> <% end %></p>
+  <% @attachments.each do |a| %><span class="sa-att"><% if a.image? %><%= link_to(image_tag(thumbnail_path(a), alt: '') + h(a.filename), download_named_attachment_path(a, a.filename), title: h(a.filename)) %><% else %><%= link_to(h(a.filename), download_named_attachment_path(a, a.filename), title: h(a.filename)) %><% end %></span> <% end %></p>
   <% end %>
 </section>
 
