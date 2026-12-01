@@ -437,7 +437,7 @@ function saAutosave(){
         saCalc();saMarkEmpty();
       }else{badge.textContent='Error: '+(j.error||'no guardado');}
     })
-    .catch(function(){badge.textContent='Sin conexión: no guardado';});
+    .catch(function(){saShowRowErr('Sin conexión: no guardado');badge.textContent='Sin conexión: no guardado';});
 }
 document.getElementById('sa-form').addEventListener('input',function(){saCalc();clearTimeout(saTimer);saTimer=setTimeout(saAutosave,1500);});
 // P9 P0: puerta ANS. Sin decisión: resto deshabilitado. No: solo motivo + cierre.
@@ -594,6 +594,41 @@ document.getElementById('sa-nb-chips').addEventListener('click',function(e){
     row.classList.add('sa-sel');
   }
 });
+var saForm=document.getElementById('sa-form');
+if(saForm)saForm.addEventListener('submit',function(e){
+  var btn=e.submitter;
+  var t=btn?(btn.getAttribute('data-t')||''):'';
+  if(t!=='save'&&t!=='to_conciliate')return; // cierres: flujo con confirmación + reload
+  e.preventDefault();
+  var fd=new FormData(saForm);fd.set('transition',t||'save');
+  var badge=document.getElementById('sa-saved');if(badge)badge.textContent='Guardando…';
+  fetch(saForm.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':(document.querySelector('meta[name=csrf-token]')||{}).content||''}})
+  .then(function(r){return r.json().then(function(j){return {st:r.status,j:j};});})
+  .then(function(r){
+    if(r.j.ok){
+      if(badge)badge.textContent='Guardado '+r.j.saved_at;
+      document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
+      if(r.j.downtime!=null){var d=document.getElementById('ev-downtime');if(d)d.value=r.j.downtime;}
+      if(r.j.difference!=null){var df=document.getElementById('ev-diff');if(df)df.value=r.j.difference;}
+      var lv=document.getElementById('ev-lock');if(lv&&r.j.lock_version)lv.value=r.j.lock_version;
+      if(r.j.tab_states){Object.keys(r.j.tab_states).forEach(function(k){var tb=document.querySelector('[data-tab="panel-'+k+'"]');if(tb){tb.classList.toggle('ok',!!r.j.tab_states[k]);tb.classList.toggle('todo',!r.j.tab_states[k]);}});}
+      saCalc();
+    }else{
+      saShowRowErr(r.j.error||'no guardado');
+      if(badge)badge.textContent='Error: '+(r.j.error||'no guardado');
+    }
+  })
+  .catch(function(){if(badge)badge.textContent='Sin conexión: no guardado';});
+});
+// Muestra el error junto a la fila indicada ("Circuito IX fila N: ...") + badge.
+function saShowRowErr(msg){
+  document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
+  var m=/Circuito (\d+) fila (\d+):/.exec(msg||'');
+  if(m){
+    var box=document.getElementById('sa-times-'+m[1]);
+    if(box){var row=box.querySelectorAll('.sa-nb-trow')[parseInt(m[2],10)-1];if(row){var el=row.querySelector('.sa-rowerr');if(el)el.textContent=msg;row.scrollIntoView({block:'nearest'});return;}}
+  }
+}
 document.querySelectorAll('[data-goto]').forEach(function(b){
   b.addEventListener('click',function(){
     document.querySelectorAll('.sa-tabbar button').forEach(function(x){x.classList.remove('active');});
@@ -637,8 +672,9 @@ if(saNbManual){saNbManual.addEventListener('click',function(){
 // Envío de modales por fetch: éxito recarga, error muestra advertencia flotante
 document.querySelectorAll('.sa-flow button[data-t]').forEach(function(b){
   b.addEventListener('click',function(e){
-    e.preventDefault();
     var t=b.getAttribute('data-t');
+    if(t==='save'||t==='to_conciliate')return; // P9 §8: fluyen al submit AJAX sin recarga
+    e.preventDefault();
     if(t==='to_conciliate'&&saMissingB().length)return; // ya avisado por el pre-chequeo
     var form=document.getElementById('sa-form');
     var fd=new FormData(form);fd.set('transition',t);

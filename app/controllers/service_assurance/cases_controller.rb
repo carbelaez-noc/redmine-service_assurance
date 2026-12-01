@@ -323,7 +323,7 @@ module ServiceAssurance
       hash.each do |ix, rows_raw|
         rec_id = rec_by_ix[ix.to_s]
         next if rec_id.nil?
-        rows = parse_rows(rows_raw, %w[kind start_at end_at note], errors)
+        rows = parse_rows(rows_raw, %w[kind start_at end_at note], errors, "Circuito #{ix}")
         return update_fail(errors.first) if errors.any?
         seen_ranges = []
         rows.each_with_index do |r, n|
@@ -548,7 +548,7 @@ module ServiceAssurance
 
     # Filas repetidas `name[][campo]`: llegan como ActionController::Parameters.
     # Filas totalmente vacías se ignoran; el resto se valida servidor.
-    def parse_rows(raw, allowed, errors)
+    def parse_rows(raw, allowed, errors, prefix = nil)
       return [] if raw.nil?
       hash = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
       rows = hash.is_a?(Hash) ? hash.values : Array(hash)
@@ -557,13 +557,14 @@ module ServiceAssurance
         next unless row.is_a?(Hash)
         row = row.slice(*allowed)
         next if row.values.all? { |v| v.to_s.strip.empty? }
+        tag = prefix ? "#{prefix} fila #{idx + 1}" : "Fila #{idx + 1}"
         if allowed.include?('circuit') && row['circuit'].to_s.strip.empty?
-          errors << "Fila #{idx + 1}: circuito requerido"
+          errors << "#{tag}: circuito requerido"
           next
         end
         if allowed.include?('kind')
           unless ServiceAssuranceInterval::KINDS.include?(row['kind'].to_s)
-            errors << "Fila #{idx + 1}: tipo de intervalo inválido"
+            errors << "#{tag}: tipo de intervalo inválido"
             next
           end
           %w[start_at end_at].each do |k|
@@ -574,11 +575,11 @@ module ServiceAssurance
             end
           end
           if row['start_at'].blank? || row['end_at'].blank?
-            errors << "Fila #{idx + 1}: inicio y fin requeridos"
+            errors << "#{tag}: inicio y fin requeridos"
             next
           end
           if row['end_at'] <= row['start_at']
-            errors << "Fila #{idx + 1}: fin debe ser posterior al inicio"
+            errors << "#{tag}: fin debe ser posterior al inicio"
             next
           end
         end
