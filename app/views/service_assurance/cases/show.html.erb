@@ -85,6 +85,7 @@ dialog.sa-dlg .sa-err{display:none;color:#a94442;background:#fdeeee;border:1px s
 .sa-chiphead{display:block;font-size:12.5px;margin-bottom:4px}
 .sa-chiphead strong{font-size:13px}
 .sa-rowerr{display:block;flex-basis:100%;font-size:12px;color:#b3261e}
+.sa-dur:empty{display:none}
 .sa-nbsum{font-size:12px;color:#37474f;background:#eef4ff;border-radius:6px;padding:4px 8px;margin-top:4px}
 dialog.sa-dlg{border:1px solid #cfd4d9;border-radius:10px;padding:16px 18px;width:min(700px,calc(100vw - 48px));max-width:760px;min-width:min(420px,calc(100vw - 48px));max-height:calc(100vh - 80px);overflow:auto}
 dialog.sa-dlg textarea{width:100%}
@@ -97,7 +98,7 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 <div class="sa-subnav"><%= link_to '← Volver a la bandeja', service_assurance_path %> <%= link_to 'Ver todos los casos', '/service_assurance?sa_status=' %> <%= link_to 'Abrir ticket en otra pestaña', issue_path(@issue), target: '_blank' %> <%= link_to 'Exportar caso (XLSX)', "/service_assurance/cases/export?id=#{@sa_case.id}" %> <a href="#" id="sa-audit-toggle">Ver auditoría</a></div>
 <div class="sa-snap">
   <div class="full"><span>Ticket</span><%= link_to issue_folio(@issue), issue_path(@issue) %> — <%= @issue.subject %></div>
-  <div><span>Estado</span><%= sa_status_label(@sa_case.status) %></div>
+  <div><span>Estado</span><span id="sa-status"><%= sa_status_label(@sa_case.status) %></span></div>
   <div><span>Evaluador</span><span id="sa-op-eval"><%= assignee_name(@sa_case) %></span></div>
   <div><span>Antigüedad</span><%= @sa_case.age_days ? "#{@sa_case.age_days} días" : '—' %></div>
 </div>
@@ -122,6 +123,7 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
 <% if flow.include?('discard') %><button type="button" class="sa-btn danger" id="btn-discard">No aplica</button><% end %>
 <% if flow.include?('close_accepted') && @can_conciliate %><button type="button" class="sa-btn" id="btn-accept">Cerrar: reconocida</button><% end %>
 <% if flow.include?('close_rejected') && @can_conciliate %><button type="button" class="sa-btn danger" id="btn-reject">Cerrar: rechazada</button><% end %>
+<% if flow.include?('to_evaluation') && @can_conciliate && ans_si_p9 %><button type="button" class="sa-btn" id="btn-backeval">Volver a evaluación</button><% end %>
 <span id="sa-saved"></span><a href="#" id="sa-err-goto">revisar en C</a>
 </div>
 </div>
@@ -227,7 +229,8 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
             <div class="sa-nbsum" id="sa-sum-<%= ix %>"></div>
             <div class="sa-nb-times" id="sa-times-<%= ix %>">
               <% times.each do |tm| %>
-              <div class="sa-nb-trow">
+              <div class="sa-nb-trow" data-uid="ex-<%= tm.id %>">
+                <input type="hidden" name="circuit_intervals[<%= ix %>][][uid]" value="ex-<%= tm.id %>">
                 <select name="circuit_intervals[<%= ix %>][][kind]" title="Tipo de afectación del segmento"><%= options_for_select([['Indisponibilidad','tecnica'],['Degradación','degradacion'],['Intermitencia','intermitencia'],['Exclusión','exclusion'],['Reconocida','reconocida']], tm.kind) %></select>
                 <input type="datetime-local" name="circuit_intervals[<%= ix %>][][start_at]" value="<%= tm.start_at&.strftime('%Y-%m-%dT%H:%M') %>">
                 <input type="datetime-local" name="circuit_intervals[<%= ix %>][][end_at]" value="<%= tm.end_at&.strftime('%Y-%m-%dT%H:%M') %>">
@@ -348,6 +351,14 @@ dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px
   <ul id="dlg-warn-list" style="margin:6px 0 12px 18px"></ul>
   <menu style="text-align:right"><button type="button" class="sa-btn primary" id="dlg-warn-ok">Revisar</button></menu>
 </dialog>
+<dialog id="dlg-backeval" class="sa-dlg">
+  <h3>¿Volver a evaluación?</h3>
+  <p class="sa-err" id="err-backeval"></p>
+  <menu style="text-align:right">
+    <button type="button" id="dlg-backeval-ok" class="sa-btn primary">Confirmar</button>
+    <button type="button" id="dlg-backeval-cancel" class="sa-btn">Cancelar</button>
+  </menu>
+</dialog>
 <script>
 // Vacío = rojo pastel. Se marca al cargar, al editar y tras cada guardado.
 function saMarkEmpty(){
@@ -466,11 +477,29 @@ function saCalc(){
   if(ccl&&af)ccl.textContent=af.value===''?'—':af.value;
 }
 var saTimer=null,saSaveSeq=0,saSaveShown=0,saSavePromise=null;
+// P9.2.1: filas totalmente vacías no se envían (detalle en servidor);
+// se separan del DOM para armar el payload y se reinsertan intactas.
+function saDetachEmptyRows(){
+  var detached=[];
+  document.querySelectorAll('#sa-nb-chips .sa-nb-trow').forEach(function(row){
+    if(saRowEmpty(row)){var p=row.parentNode,nx=row.nextSibling;p.removeChild(row);detached.push([p,row,nx]);}
+  });
+  return function(){detached.forEach(function(d){try{d[0].insertBefore(d[1],d[2]);}catch(e){d[0].appendChild(d[1]);}});};
+}
+function saPruneEmptyRows(){
+  // Tras guardado exitoso: las filas que siguen vacías se retiran.
+  var n=0;
+  document.querySelectorAll('#sa-nb-chips .sa-nb-trow').forEach(function(row){if(saRowEmpty(row)){row.remove();n++;}});
+  if(n){saCalc();saUpdateAllAddBtns();saClearErr();}
+  return n;
+}
 function saAutosave(){
   var badge=document.getElementById('sa-saved');
   badge.textContent='Guardando…';
   var form=document.getElementById('sa-form');
+  var rs=saDetachEmptyRows();
   var fd=new FormData(form);
+  rs();
   fd.append('transition','save');
   var token=(document.querySelector('meta[name=csrf-token]')||{}).content;
   var seq=++saSaveSeq;
@@ -485,7 +514,9 @@ function saAutosave(){
         var lv=document.getElementById('ev-lock');
         if(lv&&o.j.lock_version)lv.value=o.j.lock_version;
         saSaveSeq++;var seq2=saSaveSeq;
-        var fd2=new FormData(form);fd2.append('transition','save');
+        var rs2=saDetachEmptyRows();
+        var fd2=new FormData(form);
+        rs2();fd2.append('transition','save');
         saSavePromise=fetch(form.action,{method:'PATCH',body:fd2,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':token||''}})
           .then(function(r){return r.json().then(function(j){j.retried_once=true;return {r:r,j:j};});})
           .then(function(o2){if(seq2<saSaveSeq)return;handleSaveResp(o2,badge);});
@@ -503,7 +534,7 @@ function handleSaveResp(o,badge){
     badge.textContent='Error: '+(o.j.error||'no guardado');
     badge.classList.add('sa-err');
     var egA=document.getElementById('sa-err-goto');
-    if(egA)egA.style.display=(/intervalo \d+/i.test(o.j.error||''))?'inline':'none';
+    if(egA)egA.style.display=(/·\s*[A-Za-z0-9_-]+:/.test(o.j.error||''))?'inline':'none';
     saShowRowErr(o.j.error||'no guardado');
   }
 }
@@ -598,6 +629,44 @@ if(btnConc)btnConc.addEventListener('click',function(e){
 },true);
 // Circuitos NetBox (pestaña C, caché local solo lectura). Buscar no modifica; guardar asocia.
 var saNbIx = document.querySelectorAll('#sa-nb-chips .sa-nb-chip').length;
+var saUidC = 0;
+function saNewUid(){saUidC++;return 'n'+saUidC+'_'+Date.now().toString(36);}
+function saRowUid(row){
+  var u=row.getAttribute('data-uid');
+  if(!u){u=saNewUid();row.setAttribute('data-uid',u);
+    var h=row.querySelector('input[name$="[uid]"]');
+    if(!h){h=document.createElement('input');h.type='hidden';h.name='uid-tmp';row.insertBefore(h,row.firstChild);}
+    h.name=row.querySelector('select').name.replace('[kind]','[uid]');h.value=u;}
+  return u;
+}
+// Completo y válido: inicio+fin presentes, parseables y fin > inicio.
+function saRowComplete(row){
+  var s=row.querySelector('input[name$="[start_at]"]'),e=row.querySelector('input[name$="[end_at]"]');
+  if(!s||!e||!s.value||!e.value)return false;
+  var a=new Date(s.value),c=new Date(e.value);
+  return !isNaN(a)&&!isNaN(c)&&c>a;
+}
+function saRowEmpty(row){
+  var s=row.querySelector('input[name$="[start_at]"]'),e=row.querySelector('input[name$="[end_at]"]'),n=row.querySelector('input[name$="[note]"]');
+  return (!s||!s.value)&&(!e||!e.value)&&(!n||!n.value.trim());
+}
+// Pendiente: vacía, incompleta o inválida. Una por circuito como máximo.
+function saChipPending(ix){
+  var chip=document.querySelector('.sa-nb-chip[data-ix="'+ix+'"]');
+  if(!chip)return false;
+  var rows=chip.querySelectorAll('.sa-nb-trow');
+  for(var i=0;i<rows.length;i++){if(!saRowComplete(rows[i]))return true;}
+  return false;
+}
+function saUpdateAddBtn(ix){
+  var chip=document.querySelector('.sa-nb-chip[data-ix="'+ix+'"]');
+  if(!chip)return;
+  var add=chip.querySelector('[data-addtime]');
+  if(add)add.disabled=saChipPending(ix);
+}
+function saUpdateAllAddBtns(){
+  document.querySelectorAll('#sa-nb-chips .sa-nb-chip').forEach(function(chip){saUpdateAddBtn(chip.getAttribute('data-ix'));});
+}
 function saNbEscape(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function saNbLinked(){
   var ids={};
@@ -606,7 +675,8 @@ function saNbLinked(){
   return ids;
 }
 function saNbTimeRow(ix,kind,st,en,note){
-  return '<div class="sa-nb-trow"><select name="circuit_intervals['+ix+'][][kind]" title="Tipo de afectación del segmento">'
+  var uid=saNewUid();
+  return '<div class="sa-nb-trow" data-uid="'+uid+'"><input type="hidden" name="circuit_intervals['+ix+'][][uid]" value="'+uid+'"><select name="circuit_intervals['+ix+'][][kind]" title="Tipo de afectación del segmento">'
     +[['tecnica','Indisponibilidad'],['degradacion','Degradación'],['intermitencia','Intermitencia'],['exclusion','Exclusión'],['reconocida','Reconocida']].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===kind?' selected':'')+'>'+o[1]+'</option>';}).join('')
     +'</select><input type="datetime-local" name="circuit_intervals['+ix+'][][start_at]" value="'+saNbEscape(st||'')+'">'
     +'<input type="datetime-local" name="circuit_intervals['+ix+'][][end_at]" value="'+saNbEscape(en||'')+'">'
@@ -620,6 +690,7 @@ document.getElementById('sa-nb-chips').addEventListener('input',function(e){
   var chip=row.closest('.sa-nb-chip');
   if(chip){
     saSumChip(chip.getAttribute('data-ix'));
+    saUpdateAddBtn(chip.getAttribute('data-ix'));
     // Edición manual: la copia vuelve a estar disponible para ese circuito.
     var cp=chip.querySelector('[data-copyticket]');
     if(cp&&e.target.matches('input[name$="[start_at]"],input[name$="[end_at]"]')){
@@ -659,10 +730,10 @@ document.getElementById('sa-nb-chips').addEventListener('click',function(e){
   var un=t.closest? t.closest('[data-unlink]'):null;
   if(un){var chip=t.closest? t.closest('.sa-nb-chip'):null;if(chip){chip.remove();saClearErr();saCalc();saAutosave();}return;}
   var rm=t.closest? t.closest('[data-rmtime]'):null;
-  if(rm){var row=t.closest? t.closest('.sa-nb-trow'):null;if(row){var chip0=row.closest?row.closest('.sa-nb-chip'):null;row.remove();saClearErr();saCalc();saAutosave();
+  if(rm){var row=t.closest? t.closest('.sa-nb-trow'):null;if(row){var chip0=row.closest?row.closest('.sa-nb-chip'):null;var ix0=chip0?chip0.getAttribute('data-ix'):null;row.remove();saClearErr();saCalc();if(ix0)saUpdateAddBtn(ix0);saAutosave();
     if(chip0&&!chip0.querySelector('.sa-nb-trow.sa-ticket')){var cp0=chip0.querySelector('[data-copyticket]');if(cp0){cp0.disabled=false;cp0.title='Copiar fechas originales del incidente';}}}return;}
   var add=t.closest? t.closest('[data-addtime]'):null;
-  if(add){var ix=add.getAttribute('data-addtime');var box=document.getElementById('sa-times-'+ix);if(box){var w=document.createElement('div');w.innerHTML=saNbTimeRow(ix,'tecnica','','','');box.appendChild(w.firstChild);}return;}
+  if(add){var ix=add.getAttribute('data-addtime');var box=document.getElementById('sa-times-'+ix);if(box){var w=document.createElement('div');w.innerHTML=saNbTimeRow(ix,'tecnica','','','');box.appendChild(w.firstChild);saRowDur(box.lastChild);saCalc();saUpdateAddBtn(ix);}return;}
   var cp=t.closest? t.closest('[data-copyticket]'):null;
   if(cp){
     if(cp.disabled)return;
@@ -671,15 +742,24 @@ document.getElementById('sa-nb-chips').addEventListener('click',function(e){
     var s=saToLocal(f.getAttribute('data-ticket-start')),e2=saToLocal(f.getAttribute('data-ticket-end'));
     if(!s||!e2){saWarn(['El ticket no registra inicio y fin de falla. Complete el intervalo manualmente.'],'Copiar fechas','Sin fechas de origen:');return;}
     if(box2){
-      var target=box2.querySelector('.sa-nb-trow.sa-sel')||box2.querySelector('.sa-nb-trow.sa-ticket');
+      // P9.2.1: no duplicar ni sobrescribir parciales. Reutilizar vacía;
+      // si hay pendiente con datos y no hay vacía, avisar y no crear.
+      var emptyR=null,partialR=null;
+      box2.querySelectorAll('.sa-nb-trow').forEach(function(r){
+        if(saRowEmpty(r)){if(!emptyR)emptyR=r;}
+        else if(!saRowComplete(r)){if(!partialR)partialR=r;}
+      });
+      if(partialR&&!emptyR){saWarn(['Complete o retire el intervalo pendiente antes de copiar fechas.'],'Copiar fechas','Intervalo pendiente:');return;}
+      var selR=box2.querySelector('.sa-nb-trow.sa-sel');
+      var target=emptyR||((selR&&(saRowEmpty(selR)||selR.classList.contains('sa-ticket')))?selR:null)||box2.querySelector('.sa-nb-trow.sa-ticket');
       if(target){
         var si=target.querySelector('input[name$="[start_at]"]'),ei=target.querySelector('input[name$="[end_at]"]');
         if(si&&s)si.value=s;if(ei&&e2)ei.value=e2;
         target.classList.add('sa-ticket');
-        saRowDur(target);saCalc();saAutosave();
+        saRowDur(target);saCalc();saAutosave();saUpdateAddBtn(ix2);
       }else{
         var w2=document.createElement('div');w2.innerHTML=saNbTimeRow(ix2,'tecnica',s,e2,'fechas del ticket');
-        var node=w2.firstChild;node.classList.add('sa-ticket');box2.appendChild(node);saRowDur(node);saLimits();saCalc();saAutosave();
+        var node=w2.firstChild;node.classList.add('sa-ticket');box2.appendChild(node);saRowDur(node);saLimits();saCalc();saAutosave();saUpdateAddBtn(ix2);
       }
       // Copia consumida: se deshabilita hasta edición manual (no duplicar).
       cp.disabled=true;cp.title='Fechas del ticket aplicadas. Edite una fecha para volver a copiar.';
@@ -700,17 +780,21 @@ if(saForm)saForm.addEventListener('submit',function(e){
   var t=btn?(btn.getAttribute('data-t')||''):'';
   if(t!=='save'&&t!=='to_conciliate')return; // cierres: flujo con confirmación + reload
   e.preventDefault();
+  var rsS=saDetachEmptyRows();
   var fd=new FormData(saForm);fd.set('transition',t||'save');
+  rsS();
   var badge=document.getElementById('sa-saved');if(badge)badge.textContent='Guardando…';
   fetch(saForm.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':(document.querySelector('meta[name=csrf-token]')||{}).content||''}})
   .then(function(r){return r.json().then(function(j){return {st:r.status,j:j};});})
   .then(function(r){
-    if(r.j.ok){saApplyServer(r.j);}
+    if(r.j.ok){saApplyServer(r.j);
+      saPruneEmptyRows();
+    }
     else{
       saShowRowErr(r.j.error||'no guardado');
       if(badge){badge.textContent='Error: '+(r.j.error||'no guardado');badge.classList.add('sa-err');}
       var eg=document.getElementById('sa-err-goto');
-      if(eg)eg.style.display=(/intervalo \d+/i.test(r.j.error||''))?'inline':'none';
+      if(eg)eg.style.display=(/·\s*[A-Za-z0-9_-]+:/.test(r.j.error||''))?'inline':'none';
     }
   })
   .catch(function(){var b2=document.getElementById('sa-saved');if(b2){b2.textContent='Sin conexión: no guardado';b2.classList.add('sa-err');}});
@@ -730,7 +814,7 @@ function saApplyServer(j){
   if(j.tab_states){Object.keys(j.tab_states).forEach(function(k){var tb=document.querySelector('[data-tab="panel-'+k+'"]');if(tb){tb.classList.toggle('ok',!!j.tab_states[k]);tb.classList.toggle('todo',!j.tab_states[k]);}});}
   if(j.circuit_minutes)saApplyPercircuit(j.circuit_minutes);
   var cc=document.getElementById('calc-clientes');if(cc&&j.affected!=null)cc.textContent=j.affected;
-  saApplyAnsGate();saCalc();
+  saApplyAnsGate();saCalc();saUpdateAllAddBtns();
 }
 // Reconocimiento y exclusiones por circuito (datos reales de intervalos).
 function saApplyPercircuit(cm){
@@ -753,12 +837,18 @@ function saApplyPercircuit(cm){
 function saClearErr(){
   document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
 }
-// Muestra el error junto a la fila indicada ("Circuito IX fila N: ...") + badge.
+// Muestra el error junto al intervalo afectado (uid estable, sin
+// desplazamientos por agregar/eliminar filas). Legado numérico al final.
 function saShowRowErr(msg){
   document.querySelectorAll('#sa-nb-chips .sa-rowerr').forEach(function(el){el.textContent='';});
-  var m=/Circuito (\d+) fila (\d+):/.exec(msg||'');
-  var box=m?document.getElementById('sa-times-'+m[1]):null;
-  var row=box?box.querySelectorAll('.sa-nb-trow')[parseInt(m[2],10)-1]:null;
+  var row=null;
+  var mu=/·\s*([A-Za-z0-9_.-]+):/.exec(msg||'');
+  if(mu)row=document.querySelector('#sa-nb-chips .sa-nb-trow[data-uid="'+mu[1]+'"]');
+  if(!row){
+    var m=/Circuito (\d+) fila (\d+):/.exec(msg||'');
+    var box=m?document.getElementById('sa-times-'+m[1]):null;
+    row=box?box.querySelectorAll('.sa-nb-trow')[parseInt(m[2],10)-1]:null;
+  }
   if(!row){
     var m2=/fila (\d+):/.exec(msg||'');
     if(m2){var first=document.querySelector('#sa-nb-chips .sa-nb-trow');if(first)row=first;}
@@ -848,6 +938,49 @@ if(btnD){btnD.addEventListener('click',function(){
   dlgD.showModal();
 });}
 document.getElementById('dlg-dis-cancel').addEventListener('click',function(){dlgD.close();});
+// P9.2.1: volver a evaluación (por_conciliar → pendiente) sin recargar.
+var btnBack=document.getElementById('btn-backeval'),dlgB=document.getElementById('dlg-backeval');
+if(btnBack&&dlgB){btnBack.addEventListener('click',function(){saErr('err-backeval','');if(dlgB.showModal)dlgB.showModal();});}
+if(dlgB){document.getElementById('dlg-backeval-cancel').addEventListener('click',function(){dlgB.close();});
+document.getElementById('dlg-backeval-ok').addEventListener('click',function(){saBackevalSend(false);});}
+function saBackevalSend(retried){
+  var form=document.getElementById('sa-form');
+  var rsB=saDetachEmptyRows();
+  var fd=new FormData(form);fd.set('transition','to_evaluation');
+  rsB();
+  var badge=document.getElementById('sa-saved');
+  badge.textContent='Enviando…';
+  fetch(form.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':(document.querySelector('meta[name=csrf-token]')||{}).content||''}})
+  .then(function(r){return r.json().then(function(j){return {st:r.status,j:j};});})
+  .then(function(o){
+    if(o.j&&o.j.ok){dlgB.close();saApplyBackeval(o.j);}
+    else if(o.st===409&&!retried){
+      if(o.j&&o.j.lock_version){var lv=document.getElementById('ev-lock');if(lv)lv.value=o.j.lock_version;}
+      badge.textContent='Reintentando…';saBackevalSend(true);
+    }
+    else{var msg=(o.j&&o.j.error)||('Error del servidor (HTTP '+o.st+')');badge.textContent='Error: '+msg;saErr('err-backeval',msg);}
+  }).catch(function(){saErr('err-backeval','Sin conexión: no guardado');});
+}
+function saApplyBackeval(j){
+  var badge=document.getElementById('sa-saved');
+  if(badge){badge.textContent='Volvió a evaluación '+(j.saved_at||'');badge.classList.remove('sa-err');}
+  var lv=document.getElementById('ev-lock');if(lv&&j.lock_version)lv.value=j.lock_version;
+  if(j.status){var st=document.getElementById('sa-status');if(st)st.textContent='Pendiente';}
+  var td=document.getElementById('tab-d');if(td)td.style.display='none';
+  var pd=document.getElementById('panel-d');if(pd){pd.style.display='none';pd.classList.remove('active');}
+  ['btn-accept','btn-reject','btn-backeval'].forEach(function(id){var b=document.getElementById(id);if(b)b.style.display='none';});
+  var flow=document.querySelector('.sa-flow');
+  if(flow){
+    var sv=flow.querySelector('button[data-t="save"]');if(sv)sv.style.display='';
+    var tc=flow.querySelector('button[data-t="to_conciliate"]');
+    if(!tc){tc=document.createElement('button');tc.type='submit';tc.className='sa-btn';tc.setAttribute('data-t','to_conciliate');tc.textContent='Enviar a conciliación';
+      var ref=document.getElementById('sa-saved');if(ref)flow.insertBefore(tc,ref);else flow.appendChild(tc);}
+    else tc.style.display='';
+  }
+  var act=document.querySelector('.sa-tabbar button.active');
+  if(act&&act.getAttribute('data-tab')==='panel-d'){var tb=document.querySelector('.sa-tabbar [data-tab="panel-b"]');if(tb)tb.click();}
+  saPruneEmptyRows();saUpdateAllAddBtns();saCalc();
+}
 // Envío de modales por fetch: sin recargas ni diálogos del navegador.
 function saErr(id,msg){var e=document.getElementById(id);if(e){e.textContent=msg||'';e.style.display=msg?'block':'none';}}
 function saModalPost(transition,extra,dlg,errId,retried){
@@ -857,7 +990,9 @@ function saModalPost(transition,extra,dlg,errId,retried){
 }
 function saModalSend(transition,extra,dlg,errId,retried){
   var form=document.getElementById('sa-form');
+  var rsM=saDetachEmptyRows();
   var fd=new FormData(form);fd.set('transition',transition);
+  rsM();
   for(var k in extra){fd.set('evaluation['+k+']',extra[k]);}
   var badge=document.getElementById('sa-saved');
   badge.textContent='Enviando…';
@@ -901,6 +1036,7 @@ document.getElementById('dlg-rej-ok').addEventListener('click',function(){
 });
 saCalc();
 saLimits();
+saUpdateAllAddBtns();
 var saAuditT=document.getElementById('sa-audit-toggle');
 if(saAuditT){saAuditT.addEventListener('click',function(e){
   e.preventDefault();

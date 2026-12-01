@@ -97,16 +97,18 @@ module ServiceAssurance
     TRANSITIONS = {
       'to_review' => 'en_revision',
       'to_conciliate' => 'por_conciliar',
+      'to_evaluation' => 'pendiente',
       'close_accepted' => 'conciliado',
       'close_rejected' => 'conciliado',
       'discard' => 'no_aplica'
     }.freeze
 
     # Flujo lineal: pendiente va directo a conciliación (sin revisión intermedia).
+    # P9.2.1: por_conciliar puede volver a pendiente (evaluación) sin reload.
     TRANSITION_FLOW = {
       'pendiente' => %w[save to_conciliate discard],
       'en_revision' => %w[save to_conciliate discard],
-      'por_conciliar' => %w[save close_accepted close_rejected],
+      'por_conciliar' => %w[save to_evaluation close_accepted close_rejected],
       'conciliado' => [],
       'no_aplica' => []
     }.freeze
@@ -178,7 +180,7 @@ module ServiceAssurance
         unless (TRANSITION_FLOW[@sa_case.status] || []).include?(transition)
           return update_fail("Transición no disponible desde #{@sa_case.status}")
         end
-        if %w[to_conciliate close_accepted close_rejected].include?(transition) && !allowed?(:manage_conciliations)
+        if %w[to_conciliate close_accepted close_rejected to_evaluation].include?(transition) && !allowed?(:manage_conciliations)
           return update_fail('Requiere permiso de conciliación')
         end
         if @sa_case.final? && !allowed?(:reopen_service_assurance)
@@ -233,7 +235,7 @@ module ServiceAssurance
       if transition == 'to_conciliate'
         missing = evaluation_missing(@evaluation)
         return update_fail("Faltan campos para enviar a conciliación: #{missing.join(', ')}") if missing.any?
-      elsif transition.present? && transition != 'save' && transition != 'discard'
+      elsif transition.present? && transition != 'save' && transition != 'discard' && transition != 'to_evaluation'
         if @evaluation.external_case.to_s.strip.empty?
           return update_fail('Requiere número de escalamiento al carrier para avanzar')
         end
@@ -384,15 +386,19 @@ module ServiceAssurance
         next if rec_id.nil?
         link = @sa_case.circuits.find(rec_id)
         clabel = link.carrier_ref.to_s.strip.presence || 'Circuito'
-        rows = parse_rows(rows_raw, %w[kind start_at end_at note], errors, clabel)
+        rows = parse_rows(rows_raw, %w[kind start_at end_at note uid], errors, clabel)
         return update_fail(errors.first) if errors.any?
+        # P9.2.1: filas totalmente vacías se descartan (no aportan ni exigen).
+        # Si nada con contenido: sin cambios (no borrar lo guardado).
+        next if rows.empty?
         # P9.2.1: auditoría con valores anteriores y nuevos (quién/cuándo lo
         # aportan user_id/created_at del registro de auditoría).
         fmt = ->(arr) { arr.map { |k, s, e| "#{k} #{s.strftime('%Y-%m-%d %H:%M')}→#{e.strftime('%Y-%m-%d %H:%M')}" }.join('; ') }
         old_txt = fmt.call(link.intervals.order(:start_at, :end_at, :id).map { |t| [t.kind.to_s, t.start_at, t.end_at] })
         seen_ranges = []
         rows.each_with_index do |r, n|
-          tag = "#{clabel} · intervalo #{n + 1}"
+          ruid = r['uid'].to_s.strip.presence || "fila #{n + 1}"
+          tag = "#{clabel} · #{ruid}"
           return update_fail("#{tag}: tipo inválido") unless valid_kinds.include?(r['kind'].to_s)
           if r['start_at'].blank? || r['end_at'].blank?
             return update_fail("#{tag}: inicio y fin obligatorios (o retire la fila)")
@@ -586,8 +592,10 @@ module ServiceAssurance
       rows.each_with_index do |row, idx|
         next unless row.is_a?(Hash)
         row = row.slice(*allowed)
-        next if row.values.all? { |v| v.to_s.strip.empty? }
-        tag = prefix ? "#{prefix} fila #{idx + 1}" : "Fila #{idx + 1}"
+        # P9.2.1: uid estable para asociar errores; no cuenta como contenido.
+        uid = row['uid'].to_s.strip.presence
+        next if row.except('uid').values.all? { |v| v.to_s.strip.empty? }
+        tag = prefix ? "#{prefix} · #{uid || "fila #{idx + 1}"}" : "#{uid || "Fila #{idx + 1}"}"
         if allowed.include?('circuit') && row['circuit'].to_s.strip.empty?
           errors << "#{tag}: circuito requerido"
           next
