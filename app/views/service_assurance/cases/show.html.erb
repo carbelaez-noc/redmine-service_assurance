@@ -67,6 +67,20 @@ dialog.sa-dlg .sa-err{display:none;color:#a94442;background:#fdeeee;border:1px s
 .sa-subnav a{display:inline-block;padding:4px 12px;border:1px solid #cfd4d9;border-radius:6px;background:#fff;text-decoration:none;font-size:12.5px;color:#1f6feb;font-weight:600}
 .sa-subnav a:hover{background:#eef4ff;text-decoration:none}
 @media (max-width:800px){.sa-grid{grid-template-columns:1fr}.sa-cierre,.sa-fila3{grid-template-columns:1fr 1fr}}
+.sa-ansgate{background:#fdecea;border:1px solid #f5c6cb;border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;color:#611a15}
+.sa-ansgate label{font-weight:700}
+.sa-ansgate select{font-size:14px;padding:6px 10px;border-radius:6px;border:1px solid #d88}
+.sa-ansno{background:#fff8e1;border:1px solid #ffe082;border-radius:8px;padding:10px 14px;margin-top:10px}
+.sa-ansno textarea{width:100%}
+.sa-dur{font-size:12px;font-weight:700;color:#1a5c2a;white-space:nowrap}
+.sa-rowerr{display:block;flex-basis:100%;font-size:12px;color:#b3261e}
+.sa-nbsum{font-size:12px;color:#37474f;background:#eef4ff;border-radius:6px;padding:4px 8px;margin-top:4px}
+dialog.sa-dlg{border:1px solid #cfd4d9;border-radius:10px;padding:16px 18px;width:min(700px,calc(100vw - 48px));max-width:760px;min-width:min(420px,calc(100vw - 48px));max-height:calc(100vh - 80px);overflow:auto}
+dialog.sa-dlg textarea{width:100%}
+dialog.sa-dlg label{display:block;margin-top:8px;font-weight:600}
+dialog.sa-dlg input,dialog.sa-dlg select{width:100%;max-width:100%;box-sizing:border-box}
+dialog.sa-dlg menu{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;padding:0}
+@media (max-width:640px){dialog.sa-dlg{margin:auto 12px;width:auto}}
 </style>
 <h2>Service Assurance — Caso #<%= @sa_case.id %> (ticket <%= link_to issue_folio(@issue), issue_path(@issue) %>)</h2>
 <div class="sa-subnav"><%= link_to '← Volver a la bandeja', service_assurance_path %> <%= link_to 'Ver todos los casos', '/service_assurance?sa_status=' %> <%= link_to 'Abrir ticket en otra pestaña', issue_path(@issue), target: '_blank' %> <a href="#" id="sa-audit-toggle">Ver auditoría</a></div>
@@ -150,24 +164,29 @@ dialog.sa-dlg .sa-err{display:none;color:#a94442;background:#fdeeee;border:1px s
 
 <section class="sa-panel" id="panel-b">
 <h3>B. Evaluación y datos contractuales</h3>
-<div class="sa-calc">A objetar: <strong id="calc-contract">—</strong> (<strong id="calc-contract-h">—</strong>) · Clientes: <strong><%= @evaluation.affected_customers || '—' %></strong></div>
-<div class="sa-grid">
+<div class="sa-ansgate" id="ev-ans-wrap">
+  <div><label>¿Aplica ANS? *</label><%= f.select :ans_applies, [['Sin evaluar — seleccione', ''], ['Sí', true], ['No', false]], selected: @evaluation.ans_applies.nil? ? '' : @evaluation.ans_applies, id: 'ev-ans' %></div>
+  <span class="sa-hint">Sin esta decisión no se habilita el resto del flujo. No hay valor predeterminado.</span>
+</div>
+<div class="sa-calc">A objetar (unión de intervalos técnica): <strong id="calc-contract">—</strong> (<strong id="calc-contract-h">—</strong>) · Clientes: <strong><%= @evaluation.affected_customers || '—' %></strong></div>
+<div class="sa-grid" id="ev-b-grid">
   <div><label>Proveedor (inventario carrier)</label><%= f.select :provider, [['— seleccionar —', '']] + @carriers.map { |c| [c, c] }, selected: @evaluation.provider %></div>
   <div><label>Número de escalamiento carrier *</label><%= f.text_field :external_case, value: @evaluation.external_case, required: true %></div>
   <div><label>ID del servicio *</label><%= f.text_field :service_id, value: @evaluation.service_id, required: true %></div>
   <div><label>Tipo de afectación</label><%= f.select :impact_type, [['— seleccionar —', '']] + (['Falla total', 'Degradación', 'Intermitencia', 'Sin afectación'] | [@evaluation.impact_type.to_s]).reject(&:empty?).map { |v| [v, v] }, selected: @evaluation.impact_type %></div>
   <div><label>Clientes afectados</label><%= f.number_field :affected_customers, value: @evaluation.affected_customers %></div>
-  <div><label>¿Aplica ANS?</label><%= f.select :ans_applies, [['—', ''], ['Sí', true], ['No', false]], selected: @evaluation.ans_applies.nil? ? '' : @evaluation.ans_applies %></div>
   <div><label>Fecha reporte carrier</label><%= f.date_field :reported_on, value: @evaluation.reported_on %></div>
-  <div><label>Indisponibilidad (min)</label><%= f.number_field :downtime_minutes, value: @evaluation.downtime_minutes, id: 'ev-downtime', readonly: true %></div>
-  <div><label>&nbsp;</label><button type="button" class="sa-mini" id="pull-both" title="Traer inicio y fin de falla del ticket">↙ Traer fechas del ticket</button></div>
-  <div><label>Inicio a objetar</label>
-    <%= f.datetime_field :contract_start_at, value: @evaluation.contract_start_at, id: 'ev-contract-start' %></div>
-  <div><label>Fin a objetar</label>
-    <%= f.datetime_field :contract_end_at, value: @evaluation.contract_end_at, id: 'ev-contract-end' %></div>
+  <div><label>Indisponibilidad (min, unión técnica)</label><%= f.number_field :downtime_minutes, value: @evaluation.downtime_minutes, id: 'ev-downtime', readonly: true %></div>
   <div class="full"><label>Observaciones</label><%= f.text_area :observations, value: @evaluation.observations, rows: 4 %></div>
   <div class="full"><label>Circuitos asociados</label>
     <div class="sa-calc"><strong id="sa-circ-count"><%= @sa_case.circuits.size %></strong> circuito(s) asociado(s) — <button type="button" class="sa-btn" data-goto="panel-c">Gestionar en C. Circuitos y servicios</button></div>
+  </div>
+</div>
+<div id="ev-noaplica" style="display:none">
+  <div class="sa-ansno">
+    <div><label>Motivo de no aplicación de ANS *</label><%= f.text_area :conciliation_notes, value: @evaluation.conciliation_notes, rows: 3, id: 'ev-noaplica-motivo' %></div>
+    <div><button type="button" class="sa-btn danger" id="btn-noaplica">Cerrar — No aplica ANS</button>
+    <span class="sa-hint">Registra responsable, fecha, motivo y transición en la auditoría. No modifica ni cierra el ticket original. No borra circuitos, intervalos ni históricos.</span></div>
   </div>
 </div>
 <p class="sa-hint">* El escalamiento es obligatorio para avanzar. Las fechas no aceptan futuro ni anteriores al inicio de la falla.</p>
@@ -194,6 +213,7 @@ dialog.sa-dlg .sa-err{display:none;color:#a94442;background:#fdeeee;border:1px s
             <input type="hidden" name="circuit_links[<%= ix %>][link_id]" value="<%= lc.id %>">
             <input type="hidden" name="circuit_links[<%= ix %>][nb_id]" value="<%= lc.nb_circuit_id %>">
             <input type="hidden" name="circuit_links[<%= ix %>][manual_cid]" value="<%= lc.source == 'manual' ? h(lc.circuit) : '' %>">
+            <div class="sa-nbsum" id="sa-sum-<%= ix %>"></div>
             <div class="sa-nb-times" id="sa-times-<%= ix %>">
               <% times.each do |tm| %>
               <div class="sa-nb-trow">
@@ -201,11 +221,13 @@ dialog.sa-dlg .sa-err{display:none;color:#a94442;background:#fdeeee;border:1px s
                 <input type="datetime-local" name="circuit_intervals[<%= ix %>][][start_at]" value="<%= tm.start_at&.strftime('%Y-%m-%dT%H:%M') %>">
                 <input type="datetime-local" name="circuit_intervals[<%= ix %>][][end_at]" value="<%= tm.end_at&.strftime('%Y-%m-%dT%H:%M') %>">
                 <input type="text" name="circuit_intervals[<%= ix %>][][note]" value="<%= h(tm.note.to_s) %>" placeholder="nota">
-                <button type="button" data-rmtime title="Quitar">×</button>
+                <button type="button" data-rmtime title="Retirar intervalo">×</button>
+                <span class="sa-dur" title="Duración automática"></span>
+                <span class="sa-rowerr"></span>
               </div>
               <% end %>
             </div>
-            <div class="sa-nb-tbtns"><button type="button" class="sa-mini" data-addtime="<%= ix %>">＋ tiempo propio</button><button type="button" class="sa-mini" data-inherit="<%= ix %>" title="Copiar inicio/fin a objetar de B">↙ heredar tiempos generales</button><small>Propio: <%= obj_min %> min obj · <%= rec_min %> min rec</small></div>
+            <div class="sa-nb-tbtns"><button type="button" class="sa-mini" data-addtime="<%= ix %>">＋ Agregar intervalo</button><button type="button" class="sa-mini" data-copyticket="<%= ix %>" title="Copiar fechas originales del incidente">⧉ Copiar fechas del ticket</button><small>Propio: <%= obj_min %> min obj · <%= rec_min %> min rec</small></div>
           </div>
         <% end %>
       </div>
@@ -233,14 +255,15 @@ dialog.sa-dlg .sa-err{display:none;color:#a94442;background:#fdeeee;border:1px s
   <div><label>Estado de reclamación</label><strong><%= sa_claim_status(@evaluation) %></strong> <span class="sa-hint">según envío y límite</span></div>
   <div><label>Tiempos reconocidos (min)</label><%= f.number_field :acknowledged_minutes, value: @evaluation.acknowledged_minutes, id: 'ev-ack' %></div>
   <div><label>Diferencia (min)</label><%= f.number_field :difference_minutes, value: @evaluation.difference_minutes, id: 'ev-diff', readonly: true %></div>
-  <div><label>Valor reclamado</label><% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %><%= f.number_field :credit_requested, value: @evaluation.credit_requested, step: 0.01 %><% else %><span class="sa-hint">Componente económico deshabilitado (P8.6) — valor preservado: <%= @evaluation.credit_requested.presence || '—' %></span><% end %></div>
-  <div><label>Valor reconocido</label><% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %><%= f.number_field :credit_granted, value: @evaluation.credit_granted, step: 0.01 %><% else %><span class="sa-hint">Componente económico deshabilitado (P8.6)</span><% end %></div>
-  <% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %><div><label>Diferencia reclamado−reconocido</label><strong><%= sa_claim_gap(@evaluation)&.to_s || '—' %></strong></div><% end %>
-  <div><label>Valor efectivamente recibido</label><% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %><%= f.number_field :compensation_received, value: @evaluation.compensation_received, step: 0.01 %><% else %><span class="sa-hint">Componente económico deshabilitado (P8.6)</span><% end %></div>
-  <% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %><div><label>Compensación pendiente de recibir</label><strong><%= sa_compensation_pending_label(@evaluation) %></strong> <span class="sa-hint">reconocido − recibido, por caso (no por circuito)</span></div><% end %>
-  <div><label>Referencia nota crédito</label><% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %><%= f.text_field :credit_note_ref, value: @evaluation.credit_note_ref %><% else %><span class="sa-hint">Componente económico deshabilitado (P8.6)</span><% end %></div>
-  <div><label>Estado de compensación</label><% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %><%= f.select :compensation_status, [['pendiente', 'pendiente'], ['parcial', 'parcial'], ['recibida', 'recibida']], selected: @evaluation.compensation_status.presence || 'pendiente' %><% else %><span class="sa-hint">Componente económico deshabilitado (P8.6)</span><% end %></div>
-  <div><label>Resultado</label><strong><%= @evaluation.result.presence || 'pendiente' %></strong></div>
+  <% if Setting.plugin_fibrazo_service_assurance['economics_enabled'] == '1' %>
+  <div><label>Valor reclamado</label><%= f.number_field :credit_requested, value: @evaluation.credit_requested, step: 0.01 %></div>
+  <div><label>Valor reconocido</label><%= f.number_field :credit_granted, value: @evaluation.credit_granted, step: 0.01 %></div>
+  <div><label>Diferencia reclamado−reconocido</label><strong><%= sa_claim_gap(@evaluation)&.to_s || '—' %></strong></div>
+  <div><label>Valor efectivamente recibido</label><%= f.number_field :compensation_received, value: @evaluation.compensation_received, step: 0.01 %></div>
+  <div><label>Compensación pendiente de recibir</label><strong><%= sa_compensation_pending_label(@evaluation) %></strong> <span class="sa-hint">reconocido − recibido, por caso (no por circuito)</span></div>
+  <div><label>Referencia nota crédito</label><%= f.text_field :credit_note_ref, value: @evaluation.credit_note_ref %></div>
+  <div><label>Estado de compensación</label><%= f.select :compensation_status, [['pendiente', 'pendiente'], ['parcial', 'parcial'], ['recibida', 'recibida']], selected: @evaluation.compensation_status.presence || 'pendiente' %></div>
+  <% end %>
   <div class="full"><label>Motivo / observaciones de cierre</label><%= f.text_area :conciliation_notes, value: @evaluation.conciliation_notes, rows: 3 %></div>
 </div>
 </section>
@@ -324,18 +347,75 @@ function saMin(a,b){if(!a||!b)return null;var ms=new Date(b)-new Date(a);if(isNa
 function saHuman(m){if(m==null)return '—';var h=Math.floor(m/60);return h>0?h+'h '+(m%60)+'m':m+' min';}
 function saToLocal(v){if(!v)return '';var d=new Date(v.replace(' ','T'));if(isNaN(d))return '';var p=function(n){return (n<10?'0':'')+n;};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes());}
 function saEl(id){return document.getElementById(id);}
+function saRowMin(row){
+  var s=row.querySelector('input[name$="[start_at]"]'),e=row.querySelector('input[name$="[end_at]"]');
+  if(!s||!e||!s.value||!e.value)return null;
+  return saMin(s.value,e.value);
+}
+function saRowErr(row,msg){var el=row.querySelector('.sa-rowerr');if(el)el.textContent=msg||'';}
+function saRowDur(row){
+  var d=row.querySelector('.sa-dur');if(!d)return;
+  var m=saRowMin(row);
+  d.textContent=(m==null)?'':(m<60?(m+' min'):(Math.floor(m/60)+'h '+(m%60)+'m'));
+  d.title=(m==null)?'':(m+' min exactos');
+}
+function saCircuitRanges(){
+  var out=[];
+  document.querySelectorAll('#sa-nb-chips .sa-nb-chip').forEach(function(chip){
+    var ix=chip.getAttribute('data-ix');
+    chip.querySelectorAll('.sa-nb-trow').forEach(function(row){
+      var kind=(row.querySelector('select')||{}).value||'';
+      var s=row.querySelector('input[name$="[start_at]"]'),e=row.querySelector('input[name$="[end_at]"]');
+      if(kind!=='tecnica'||!s||!e||!s.value||!e.value)return;
+      var a=new Date(s.value),c=new Date(e.value);
+      if(isNaN(a)||isNaN(c)||c<=a)return;
+      out.push([a.getTime(),c.getTime(),ix]);
+    });
+  });
+  return out;
+}
+function saUnionMin(ranges){
+  var rs=ranges.map(function(r){return [r[0],r[1]];}).sort(function(a,b){return a[0]-b[0];});
+  var tot=0,cs=null,ce=null;
+  rs.forEach(function(r){if(cs===null){cs=r[0];ce=r[1];}else if(r[0]>ce){tot+=(ce-cs);cs=r[0];ce=r[1];}else if(r[1]>ce){ce=r[1];}});
+  if(cs!==null)tot+=(ce-cs);
+  return Math.round(tot/60000);
+}
+function saSumChip(ix){
+  var box=document.getElementById('sa-sum-'+ix);if(!box)return;
+  var t={tecnica:0,degradacion:0,exclusion:0,reconocida:0};
+  var chip=document.querySelector('.sa-nb-chip[data-ix="'+ix+'"]');if(!chip)return;
+  chip.querySelectorAll('.sa-nb-trow').forEach(function(row){
+    var kind=(row.querySelector('select')||{}).value||'';
+    var m=saRowMin(row);if(m==null||!t.hasOwnProperty(kind))return;
+    t[kind]+=m;
+  });
+  var parts=[];
+  if(t.tecnica)parts.push('Indisponibilidad total: '+saHuman(t.tecnica));
+  if(t.degradacion)parts.push('Degradación: '+saHuman(t.degradacion));
+  if(t.exclusion)parts.push('Exclusiones: '+saHuman(t.exclusion));
+  if(t.reconocida)parts.push('Reconocido circuito: '+saHuman(t.reconocida));
+  box.textContent=parts.length?('Resumen: '+parts.join(' · ')+' (reconocidas/exclusiones no suman como caídas nuevas)'):'Sin intervalos con tiempos válidos.';
+}
+function saRefreshRows(){
+  document.querySelectorAll('#sa-nb-chips .sa-nb-trow').forEach(function(row){
+    saRowDur(row);saRowErr(row,'');
+    var chip=row.closest('.sa-nb-chip');
+    if(chip)saSumChip(chip.getAttribute('data-ix'));
+  });
+}
 function saCalc(){
-  var cs=saEl('ev-contract-start'),ce=saEl('ev-contract-end');
-  var cm=saMin(cs&&cs.value,ce&&ce.value);
-  var cc=saEl('calc-contract');if(cc)cc.textContent=(cm==null)?'—':cm+' min';
+  saRefreshRows();
+  var cm=saUnionMin(saCircuitRanges());
+  var cc=saEl('calc-contract');if(cc)cc.textContent=cm+' min';
   var ch=saEl('calc-contract-h');if(ch)ch.textContent=saHuman(cm);
   var dtEl=saEl('ev-downtime');
-  if(cm!=null&&dtEl)dtEl.value=cm;
+  if(dtEl)dtEl.value=cm;
   var ak=parseInt(((saEl('ev-ack'))||{}).value,10);
   var df=saEl('ev-diff');
-  var dv=(cm!=null&&!isNaN(ak))?(cm-ak):parseInt((df||{}).value,10);
+  var dv=!isNaN(ak)?(cm-ak):parseInt((df||{}).value,10);
   var cd=saEl('calc-diff');if(cd)cd.textContent=(!isNaN(dv)&&dv!=null)?(dv+' min'):'—';
-  if(cm!=null&&!isNaN(ak)&&df)df.value=cm-ak;
+  if(!isNaN(ak)&&df)df.value=cm-ak;
 }
 var saTimer=null;
 function saAutosave(){
@@ -360,15 +440,38 @@ function saAutosave(){
     .catch(function(){badge.textContent='Sin conexión: no guardado';});
 }
 document.getElementById('sa-form').addEventListener('input',function(){saCalc();clearTimeout(saTimer);saTimer=setTimeout(saAutosave,1500);});
-var pullBoth=document.getElementById('pull-both');
-if(pullBoth){pullBoth.addEventListener('click',function(){
-  var f=document.getElementById('sa-form');
-  var vs=saToLocal(f.getAttribute('data-ticket-start'));
-  var ve=saToLocal(f.getAttribute('data-ticket-end'));
-  if(vs)document.getElementById('ev-contract-start').value=vs;
-  if(ve)document.getElementById('ev-contract-end').value=ve;
-  saCalc();saAutosave();
-});}
+// P9 P0: puerta ANS. Sin decisión: resto deshabilitado. No: solo motivo + cierre.
+function saApplyAnsGate(){
+  var sel=document.getElementById('ev-ans');
+  var v=sel?(String(sel.value||'')):'';
+  var grid=document.getElementById('ev-b-grid');
+  var noBox=document.getElementById('ev-noaplica');
+  var on=(v==='True'||v==='1'||v===true||v==='true');
+  var no=(v==='False'||v==='0'||v===false||v==='false');
+  if(grid)grid.querySelectorAll('input,select,textarea,button').forEach(function(el){el.disabled=!on;});
+  document.querySelectorAll('#panel-c,#panel-d').forEach(function(p){p.style.display=(!on)?'none':'';});
+  document.querySelectorAll('.sa-flow button[data-t],.sa-flow button[type="submit"]').forEach(function(btn){btn.style.display=no?'none':'';});
+  document.querySelectorAll('.sa-flow button[data-t]').forEach(function(btn){var t=btn.getAttribute('data-t');if(!on&&(t==='to_conciliate'||t==='close_accepted'||t==='close_rejected'))btn.style.display='none';});
+  var dis=document.getElementById('btn-discard');if(dis)dis.style.display=(!on&&!no)?'none':'';
+  if(noBox)noBox.style.display=no?'':'none';
+  var ansBox=document.getElementById('ev-ans-wrap');if(ansBox)ansBox.style.display='';
+}
+var evAns=document.getElementById('ev-ans');
+if(evAns)evAns.addEventListener('change',function(){saApplyAnsGate();saCalc();saAutosave();});
+saApplyAnsGate();
+// Botón Cerrar-No aplica: confirma motivo y consecuencias, usa transición discard.
+var btnNoAp=document.getElementById('btn-noaplica');
+if(btnNoAp)btnNoAp.addEventListener('click',function(){
+  var mo=(document.getElementById('ev-noaplica-motivo')||{}).value||'';
+  if(!mo.trim()){alert('Indique el motivo de no aplicación de ANS');return;}
+  if(!confirm('Cerrar el caso como No aplica ANS con este motivo? Se registra responsable, fecha y transición en la auditoría. El ticket original no se modifica.'))return;
+  var form=document.getElementById('sa-form');
+  var fd=new FormData(form);fd.set('transition','discard');
+  var badge=document.getElementById('sa-saved');badge.textContent='Cerrando…';
+  fetch(form.action,{method:'PATCH',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':(document.querySelector('meta[name=csrf-token]')||{}).content||''}})
+  .then(function(r){return r.json();}).then(function(j){if(j.ok){location.reload();}else{badge.textContent='Error: '+(j.error||'no guardado');}})
+  .catch(function(){badge.textContent='Sin conexión: no guardado';});
+});
 function saApplyTabs(ts){
   if(!ts)return;
   var map={'a':'panel-a','b':'panel-b','c':'panel-c','d':'panel-d','f':'panel-f'};
@@ -384,9 +487,8 @@ function saLimits(){
   var f=document.getElementById('sa-form');
   var t0=saToLocal(f.getAttribute('data-ticket-start'))||'';
   var now=saNowLocal();
-  ['ev-contract-start','ev-contract-end'].forEach(function(id){
-    var el=document.getElementById(id);
-    if(el){if(t0)el.min=t0;el.max=now;}
+  document.querySelectorAll('.sa-nb-trow input[type="datetime-local"]').forEach(function(el){
+    if(t0)el.min=t0;el.max=now;
   });
 }
 function saWarn(items,title,sub){
@@ -400,7 +502,10 @@ function saWarn(items,title,sub){
 document.getElementById('dlg-warn-ok').addEventListener('click',function(){document.getElementById('dlg-warn').close();});
 // Pre-chequeo flotante antes de enviar a conciliación (el servidor valida de nuevo).
 function saMissingB(){
-  var need=[['evaluation_provider','Proveedor'],['evaluation_external_case','Número de escalamiento carrier'],['evaluation_service_id','ID del servicio'],['evaluation_affected_customers','Clientes afectados'],['evaluation_ans_applies','¿Aplica ANS?'],['evaluation_reported_on','Fecha de reporte / envío'],['ev-contract-start','Inicio a objetar'],['ev-contract-end','Fin a objetar']];
+  var need=[['evaluation_provider','Proveedor'],['evaluation_external_case','Número de escalamiento carrier'],['evaluation_service_id','ID del servicio'],['evaluation_affected_customers','Clientes afectados'],['evaluation_ans_applies','¿Aplica ANS?'],['evaluation_reported_on','Fecha de reporte / envío']];
+  var nIv=0;
+  document.querySelectorAll('#sa-nb-chips .sa-nb-trow').forEach(function(row){if(saRowMin(row)!=null)nIv++;});
+  if(!nIv)need.push(['','Al menos un intervalo válido en C (fuente de tiempos)']);
   var miss=[];
   need.forEach(function(p){
     var el=document.getElementById(p[0]);
@@ -428,8 +533,16 @@ function saNbTimeRow(ix,kind,st,en,note){
     +'</select><input type="datetime-local" name="circuit_intervals['+ix+'][][start_at]" value="'+saNbEscape(st||'')+'">'
     +'<input type="datetime-local" name="circuit_intervals['+ix+'][][end_at]" value="'+saNbEscape(en||'')+'">'
     +'<input type="text" name="circuit_intervals['+ix+'][][note]" value="'+saNbEscape(note||'')+'" placeholder="nota">'
-    +'<button type="button" data-rmtime title="Quitar">×</button></div>';
+    +'<button type="button" data-rmtime title="Retirar intervalo">×</button><span class="sa-dur"></span><span class="sa-rowerr"></span></div>';
 }
+document.getElementById('sa-nb-chips').addEventListener('input',function(e){
+  var row=e.target.closest?e.target.closest('.sa-nb-trow'):null;
+  if(!row)return;
+  saRowDur(row);
+  var chip=row.closest('.sa-nb-chip');
+  if(chip)saSumChip(chip.getAttribute('data-ix'));
+  saCalc();
+});
 function saNbAddChip(d){
   var linked=saNbLinked();
   if(d.nb_id&&linked['nb'+d.nb_id])return;
@@ -444,7 +557,7 @@ function saNbAddChip(d){
     +'<input type="hidden" name="circuit_links['+ix+'][nb_id]" value="'+(d.nb_id||'')+'">'
     +'<input type="hidden" name="circuit_links['+ix+'][manual_cid]" value="'+saNbEscape(d.manual_cid||'')+'">'
     +'<div class="sa-nb-times" id="sa-times-'+ix+'"></div>'
-    +'<div class="sa-nb-tbtns"><button type="button" class="sa-mini" data-addtime="'+ix+'">＋ tiempo propio</button><button type="button" class="sa-mini" data-inherit="'+ix+'" title="Copiar inicio/fin a objetar de B">↙ heredar tiempos generales</button></div>';
+    +'<div class="sa-nb-tbtns"><button type="button" class="sa-mini" data-addtime="'+ix+'">＋ Agregar intervalo</button><button type="button" class="sa-mini" data-copyticket="'+ix+'" title="Copiar fechas originales del incidente">⧉ Copiar fechas del ticket</button></div>';
   document.getElementById('sa-nb-chips').appendChild(div);
 }
 document.getElementById('sa-nb-chips').addEventListener('click',function(e){
@@ -455,12 +568,30 @@ document.getElementById('sa-nb-chips').addEventListener('click',function(e){
   if(rm){var row=t.closest? t.closest('.sa-nb-trow'):null;if(row)row.remove();return;}
   var add=t.closest? t.closest('[data-addtime]'):null;
   if(add){var ix=add.getAttribute('data-addtime');var box=document.getElementById('sa-times-'+ix);if(box){var w=document.createElement('div');w.innerHTML=saNbTimeRow(ix,'tecnica','','','');box.appendChild(w.firstChild);}return;}
-  var inh=t.closest? t.closest('[data-inherit]'):null;
-  if(inh){
-    var ix2=inh.getAttribute('data-inherit');var box2=document.getElementById('sa-times-'+ix2);
-    var s=(document.getElementById('ev-contract-start')||{}).value||'',f=(document.getElementById('ev-contract-end')||{}).value||'';
-    if(box2){var w2=document.createElement('div');w2.innerHTML=saNbTimeRow(ix2,'tecnica',s,f,'heredado de B');box2.appendChild(w2.firstChild);}
+  var cp=t.closest? t.closest('[data-copyticket]'):null;
+  if(cp){
+    var ix2=cp.getAttribute('data-copyticket');var box2=document.getElementById('sa-times-'+ix2);
+    var f=document.getElementById('sa-form');
+    var s=saToLocal(f.getAttribute('data-ticket-start')),e2=saToLocal(f.getAttribute('data-ticket-end'));
+    if(box2){
+      var target=box2.querySelector('.sa-nb-trow.sa-sel');
+      if(target){
+        var si=target.querySelector('input[name$="[start_at]"]'),ei=target.querySelector('input[name$="[end_at]"]');
+        if(si&&s)si.value=s;if(ei&&e2)ei.value=e2;
+        saRowDur(target);saCalc();saAutosave();
+      }else{
+        var w2=document.createElement('div');w2.innerHTML=saNbTimeRow(ix2,'tecnica',s,e2,'fechas del ticket');
+        var node=w2.firstChild;box2.appendChild(node);saRowDur(node);saLimits();saCalc();saAutosave();
+      }
+    }
     return;
+  }
+});
+document.getElementById('sa-nb-chips').addEventListener('click',function(e){
+  var row=e.target.closest?e.target.closest('.sa-nb-trow'):null;
+  if(row&&!e.target.closest('button')&&!e.target.closest('select')&&!e.target.closest('input')){
+    document.querySelectorAll('.sa-nb-trow.sa-sel').forEach(function(r){r.classList.remove('sa-sel');});
+    row.classList.add('sa-sel');
   }
 });
 document.querySelectorAll('[data-goto]').forEach(function(b){

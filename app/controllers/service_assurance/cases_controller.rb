@@ -113,18 +113,32 @@ module ServiceAssurance
 
     def update
       @evaluation = @sa_case.evaluation || @sa_case.build_evaluation
-      attrs = params.key?(:evaluation) ? evaluation_params : {}
+      attrs = params[:evaluation].present? ? evaluation_params : {}
       changed = []
       attrs.each do |k, v|
         old = @evaluation.send(k)
         changed << [k, old, v] if old.to_s != v.to_s
       end
       @evaluation.assign_attributes(attrs)
+      # P9 P0: sin decisión ANS no hay flujo; con No, solo motivo + cierre.
+      # Backend: ignorar campos contractuales cuando ans_applies == false.
+      no_aplica_mode = @evaluation.ans_applies == false
+      if no_aplica_mode
+        %w[provider external_case service_id impact_type affected_customers reported_on
+           reported_at contract_start_at contract_end_at acknowledged_minutes
+           difference_minutes].each do |k|
+          @evaluation.send("#{k}=", nil) if @evaluation.respond_to?("#{k}=")
+        end
+      end
+      transition = params[:transition].to_s
+      if transition.present? && !%w[save discard].include?(transition) && no_aplica_mode
+        return update_fail('Sin aplicación de ANS solo puede guardar el motivo o cerrar como No aplica')
+      end
       # Vencimiento de reclamación: 30 días contados desde el ÚLTIMO DÍA del mes
       # del incidente (cláusula Liberty), solo si el evaluador lo deja vacío.
       # Manual siempre gana y queda identificado como tal.
       if @evaluation.claim_due_on.blank?
-        ref = @evaluation.contract_end_at || @evaluation.real_end_at
+        ref = @evaluation.contract_end_at || @sa_case.circuits.joins(:intervals).maximum('service_assurance_intervals.end_at') || @evaluation.real_end_at
         if ref
           @evaluation.claim_due_on = (ref.to_date.end_of_month + 30.days).to_date
           @evaluation.claim_due_source = 'auto'
@@ -134,7 +148,6 @@ module ServiceAssurance
         # Fecha puesta a mano sin fuente declarada: manual (referencia, no contractual).
         @evaluation.claim_due_source = 'manual'
       end
-      transition = params[:transition].to_s
       if transition.present? && transition != 'save'
         unless TRANSITIONS.key?(transition)
           return update_fail('Transición inválida')
@@ -221,6 +234,9 @@ module ServiceAssurance
         if !@sa_case.final?
           rec_by_ix = params.key?(:circuit_links) ? reconcile_circuits!(params[:circuit_links], changed) : {}
           save_circuit_intervals!(params[:circuit_intervals], rec_by_ix, changed) if params.key?(:circuit_intervals)
+          # P9 §7: recalcular tras guardar intervalos (fuente de tiempos).
+          @evaluation.recompute_derived!.each { |f, (o, n)| changed << [f, o, n] }
+          @evaluation.save!
         end
         flag_stale_closures!
         changed.each { |f, o, n| ServiceAssuranceAudit.log(@sa_case.id, User.current.id, 'update', f, [o, n]) }
@@ -229,6 +245,7 @@ module ServiceAssurance
         render json: { ok: true, status: @sa_case.status, saved_at: Time.zone.now.strftime('%H:%M:%S'),
                        lock_version: @evaluation.lock_version,
                        downtime: @evaluation.downtime_minutes, difference: @evaluation.difference_minutes,
+                       circuit_minutes: @evaluation.circuit_minutes,
                        tab_states: FibrazoServiceAssurance::SettingsResolver.tab_states(@sa_case, @evaluation) }
         return
       end
@@ -294,11 +311,44 @@ module ServiceAssurance
       hash = {} unless hash.is_a?(Hash)
       errors = []
       touched = []
+      ticket_start = begin
+        Time.zone.parse(@sa_case.original_snapshot.dig('inicio', 'raw').to_s)
+      rescue StandardError
+        nil
+      end
+      now = Time.zone.now
+      valid_kinds = %w[tecnica degradacion exclusion reconocida]
       hash.each do |ix, rows_raw|
         rec_id = rec_by_ix[ix.to_s]
         next if rec_id.nil?
         rows = parse_rows(rows_raw, %w[kind start_at end_at note], errors)
         return update_fail(errors.first) if errors.any?
+        seen_ranges = []
+        rows.each_with_index do |r, n|
+          tag = "Circuito #{ix} fila #{n + 1}"
+          return update_fail("#{tag}: tipo inválido") unless valid_kinds.include?(r['kind'].to_s)
+          if r['start_at'].blank? || r['end_at'].blank?
+            return update_fail("#{tag}: inicio y fin obligatorios (o retire la fila)")
+          end
+          begin
+            s = Time.zone.parse(r['start_at'].to_s)
+            e = Time.zone.parse(r['end_at'].to_s)
+          rescue StandardError
+            return update_fail("#{tag}: fechas inválidas")
+          end
+          return update_fail("#{tag}: fin posterior al inicio") if e <= s
+          return update_fail("#{tag}: no se permiten fechas futuras") if e > now || s > now
+          if ticket_start && s < ticket_start
+            return update_fail("#{tag}: anterior al inicio de la falla")
+          end
+          if seen_ranges.any? { |(os, oe, ok)| os == s && oe == e && ok == r['kind'].to_s }
+            return update_fail("#{tag}: intervalo duplicado")
+          end
+          if seen_ranges.any? { |(os, oe, _)| (s < oe) && (os < e) }
+            return update_fail("#{tag}: se solapa con otro intervalo del mismo circuito")
+          end
+          seen_ranges << [s, e, r['kind'].to_s]
+        end
         link = @sa_case.circuits.find(rec_id)
         link.intervals.destroy_all
         rows.each do |r|
@@ -309,6 +359,7 @@ module ServiceAssurance
       end
       # Circuitos sin filas enviadas conservan sus intervalos (no se asume nada).
     end
+
 
     class CircuitError < StandardError; end
 
@@ -343,8 +394,10 @@ module ServiceAssurance
       missing << 'Clientes afectados' if ev.affected_customers.nil?
       missing << '¿Aplica ANS?' if ev.ans_applies.nil?
       missing << 'Fecha de reporte / envío' if ev.reported_on.blank?
-      missing << 'Inicio a objetar' if ev.contract_start_at.blank?
-      missing << 'Fin a objetar' if ev.contract_end_at.blank?
+      if ev.assurance_case
+        n_iv = ev.assurance_case.circuits.joins(:intervals).where.not(service_assurance_intervals: { start_at: nil }).count
+        missing << 'Al menos un intervalo válido en C (fuente de tiempos)' if n_iv.zero?
+      end
       missing
     end
 
